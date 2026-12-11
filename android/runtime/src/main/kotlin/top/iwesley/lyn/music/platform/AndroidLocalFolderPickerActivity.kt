@@ -131,24 +131,9 @@ private fun AndroidLocalFolderPickerScreen(
 ) {
     val context = LocalContext.current
     var permissionRefreshKey by remember { mutableIntStateOf(0) }
-    val directLocalFileAccess = hasDirectLocalFileAccess(context)
-    val allRoots = remember(permissionRefreshKey) {
-        listAndroidStorageRoots(context)
-    }
-    val browsableRoots = remember(permissionRefreshKey, directLocalFileAccess, allRoots) {
-        if (directLocalFileAccess) {
-            allRoots
-        } else {
-            allRoots.filter { root ->
-                root.isRemovable && root.root.exists() && root.root.isDirectory && root.root.canRead()
-            }
-        }
-    }
-    val browserMode = when {
-        directLocalFileAccess -> "all-roots"
-        browsableRoots.isNotEmpty() -> "usb-only"
-        else -> "permission-required"
-    }
+    val directLocalFileAccess = hasDirectLocalFileReadAccess(context)
+    var hasLoadedRoots by remember { mutableStateOf(false) }
+    var browsableRoots by remember { mutableStateOf<List<AndroidStorageRoot>>(emptyList()) }
     val refreshPermissionState = remember {
         { permissionRefreshKey += 1 }
     }
@@ -156,12 +141,27 @@ private fun AndroidLocalFolderPickerScreen(
         onRefreshPermissionStateRegistered(refreshPermissionState)
         onDispose { onRefreshPermissionStateRegistered({}) }
     }
-    LaunchedEffect(permissionRefreshKey, directLocalFileAccess, browsableRoots) {
+    LaunchedEffect(permissionRefreshKey, directLocalFileAccess) {
+        val loadedRoots = withContext(Dispatchers.IO) {
+            listAndroidStorageRoots(context)
+        }
+        val nextBrowsableRoots = if (directLocalFileAccess) {
+            loadedRoots
+        } else {
+            loadedRoots.filter { root -> root.isRemovable }
+        }
+        val browserMode = when {
+            directLocalFileAccess -> "all-roots"
+            nextBrowsableRoots.isNotEmpty() -> "usb-only"
+            else -> "permission-required"
+        }
         GlobalDiagnosticLogger.info(LOCAL_IMPORT_LOG_TAG) {
             "local-folder-picker-screen browserMode=$browserMode directLocalFileAccess=$directLocalFileAccess " +
-                "allRootCount=${allRoots.size} browsableRootCount=${browsableRoots.size} " +
-                "browsableRoots=${browsableRoots.joinToString(separator = ";") { it.root.absolutePath }}"
+                "allRootCount=${loadedRoots.size} browsableRootCount=${nextBrowsableRoots.size} " +
+                "browsableRoots=${nextBrowsableRoots.joinToString(separator = ";") { it.root.absolutePath }}"
         }
+        browsableRoots = nextBrowsableRoots
+        hasLoadedRoots = true
     }
 
     MaterialTheme {
@@ -169,18 +169,32 @@ private fun AndroidLocalFolderPickerScreen(
             modifier = Modifier.fillMaxSize(),
             color = MaterialTheme.colorScheme.background,
         ) {
-            if (directLocalFileAccess || browsableRoots.isNotEmpty()) {
-                AndroidLocalFolderBrowser(
-                    roots = browsableRoots,
-                    onCancel = onCancel,
-                    onSelectDirectory = onSelectDirectory,
-                )
-            } else {
-                AndroidLocalFolderPermissionScreen(
-                    permissionRefreshKey = permissionRefreshKey,
-                    onPermissionChanged = refreshPermissionState,
-                    onCancel = onCancel,
-                )
+            when {
+                !hasLoadedRoots -> {
+                    BackHandler(onBack = onCancel)
+                    Box(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(uiString(Res.string.folder_picker_loading_folder))
+                    }
+                }
+
+                directLocalFileAccess || browsableRoots.isNotEmpty() -> {
+                    AndroidLocalFolderBrowser(
+                        roots = browsableRoots,
+                        onCancel = onCancel,
+                        onSelectDirectory = onSelectDirectory,
+                    )
+                }
+
+                else -> {
+                    AndroidLocalFolderPermissionScreen(
+                        permissionRefreshKey = permissionRefreshKey,
+                        onPermissionChanged = refreshPermissionState,
+                        onCancel = onCancel,
+                    )
+                }
             }
         }
     }
@@ -587,7 +601,7 @@ private fun File.loadAndroidDirectoryListing(): AndroidDirectoryListing {
     return runCatching {
         val entries = listFiles()
             .orEmpty()
-            .filter { it.canRead() }
+            .filter { it.canRead() || (it.isDirectory && it.isBrowsableDirectory()) }
             .map { file ->
                 AndroidDirectoryEntry(
                     file = file,

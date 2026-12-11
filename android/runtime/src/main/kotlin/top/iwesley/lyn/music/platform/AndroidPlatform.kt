@@ -5,6 +5,7 @@ import top.iwesley.lyn.music.resources.*
 import top.iwesley.lyn.music.core.model.markCurrentRemoteSourceReachable
 import top.iwesley.lyn.music.core.model.effectiveConnectTimeoutMillis
 import top.iwesley.lyn.music.core.model.audioImportFailure
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 
 import top.iwesley.lyn.music.core.model.APP_LANGUAGE_PREFERENCE_KEY
@@ -1448,15 +1449,11 @@ class AndroidLocalFolderPicker(
 ) {
     private var folderContinuation: ((LocalFolderSelection?) -> Unit)? = null
     private var legacyPermissionContinuation: ((Boolean) -> Unit)? = null
+    private var requestGeneration: Long = 0L
 
     private val picker = activity.registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null) {
-            runCatching {
-                activity.contentResolver.takePersistableUriPermission(
-                    uri,
-                    IntentFlags.ReadWriteUriPermission,
-                )
-            }
+            persistTreeUriPermission(activity, uri, logger)
         }
         resumeFolderSelection(
             uri?.let {
@@ -1471,7 +1468,7 @@ class AndroidLocalFolderPicker(
     private val legacyPermissionLauncher = activity.registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
     ) { grants ->
-        val granted = hasDirectLocalFileAccess(activity)
+        val granted = hasDirectLocalFileReadAccess(activity)
         logger.info(LOCAL_IMPORT_LOG_TAG) {
             "legacy-storage-permission-result granted=$granted ${legacyDirectLocalFileAccessGrantSummary(grants)}"
         }
@@ -1484,7 +1481,7 @@ class AndroidLocalFolderPicker(
         ActivityResultContracts.StartActivityForResult(),
     ) {
         if (folderContinuation != null) {
-            if (hasDirectLocalFileAccess(activity)) {
+            if (hasDirectLocalFileReadAccess(activity)) {
                 launchFallbackPicker()
             } else {
                 launchSafPickerOrFallback()
@@ -1510,9 +1507,22 @@ class AndroidLocalFolderPicker(
     }
 
     suspend fun pickLocalFolder(mode: LocalFolderPickerMode): LocalFolderSelection? {
-        return withContext(Dispatchers.Main) {
+        return withContext(Dispatchers.Main.immediate) {
+            if (!isHostActiveForPicker()) {
+                return@withContext null
+            }
+            val generation = ++requestGeneration
+            val readableUsbRoots = withContext(Dispatchers.IO) {
+                listAndroidStorageRoots(activity, logger).filter { root -> root.isRemovable }
+            }
+            if (generation != requestGeneration || !isHostActiveForPicker()) {
+                return@withContext null
+            }
             suspendCancellableCoroutine { continuation ->
-                logPickerState(stage = "start mode=${mode.name}")
+                logPickerState(
+                    stage = "start mode=${mode.name}",
+                    readableUsbRoots = readableUsbRoots,
+                )
                 folderContinuation = { selection ->
                     if (continuation.isActive) {
                         continuation.resume(selection)
@@ -1525,7 +1535,7 @@ class AndroidLocalFolderPicker(
                 when (mode) {
                     LocalFolderPickerMode.Automatic -> {
                         if (shouldRequestManageAllFilesAccess()) {
-                            showManageAllFilesAccessPrompt()
+                            showManageAllFilesAccessPrompt(hasReadableUsbRoot = readableUsbRoots.isNotEmpty())
                         } else {
                             launchPickerAfterLegacyPermissionCheck()
                         }
@@ -1544,11 +1554,17 @@ class AndroidLocalFolderPicker(
     }
 
     internal fun cancelPendingRequest() {
+        requestGeneration += 1
         resumeFolderSelection(null)
     }
 
-    private fun showManageAllFilesAccessPrompt() {
-        val hasReadableUsbRoot = hasReadableAndroidUsbStorageRoot(activity, logger)
+    private fun isHostActiveForPicker(): Boolean {
+        return !activity.isFinishing &&
+            !activity.isDestroyed &&
+            activity.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+    }
+
+    private fun showManageAllFilesAccessPrompt(hasReadableUsbRoot: Boolean) {
         val builder = AlertDialog.Builder(activity)
             .setTitle("需要文件管理权限")
             .setMessage(
@@ -1630,17 +1646,19 @@ class AndroidLocalFolderPicker(
         }
     }
 
-    private fun logPickerState(stage: String) {
+    private fun logPickerState(
+        stage: String,
+        readableUsbRoots: List<AndroidStorageRoot>,
+    ) {
         val safAvailable = canResolveOpenDocumentTree(activity)
         val hasManageAllFilesAccess = hasManageAllFilesAccess(activity)
         val hasDirectLocalFileAccess = hasDirectLocalFileAccess(activity)
-        val readableUsbRoots = listAndroidStorageRoots(activity, logger).filter { root ->
-            root.isRemovable && root.root.exists() && root.root.isDirectory && root.root.canRead()
-        }
+        val hasDirectLocalFileReadAccess = hasDirectLocalFileReadAccess(activity)
         logger.info(LOCAL_IMPORT_LOG_TAG) {
             "local-folder-picker-state stage=$stage safAvailable=$safAvailable " +
                 "hasManageAllFilesAccess=$hasManageAllFilesAccess " +
                 "hasDirectLocalFileAccess=$hasDirectLocalFileAccess " +
+                "hasDirectLocalFileReadAccess=$hasDirectLocalFileReadAccess " +
                 "readableUsbRootCount=${readableUsbRoots.size} " +
                 "readableUsbRoots=${readableUsbRoots.joinToString(separator = ";") { it.root.absolutePath }}"
         }
@@ -1696,13 +1714,13 @@ private class AndroidImportSourceGateway(
         sourceId: String,
         progressSink: ImportScanProgressSink,
     ): ImportScanReport {
-        val directLocalFileAccess = hasDirectLocalFileAccess(context)
+        val directLocalFileReadAccess = hasDirectLocalFileReadAccess(context)
         resolveAndroidLocalTrackFile(selection.persistentReference)
             ?.takeIf { it.isDirectory }
             ?.let { root ->
-                val canScanDirectly = directLocalFileAccess || isWithinReadableAndroidUsbStorageRoot(context, root, logger)
+                val canScanDirectly = directLocalFileReadAccess || isWithinReadableAndroidUsbStorageRoot(context, root, logger)
                 if (canScanDirectly) {
-                    val branch = if (directLocalFileAccess) "direct-permission" else "usb-readable-root"
+                    val branch = if (directLocalFileReadAccess) "direct-permission" else "usb-readable-root"
                     return scanLocalDirectoryWithLogging(
                         root = root,
                         sourceId = sourceId,
@@ -1712,13 +1730,16 @@ private class AndroidImportSourceGateway(
                 }
                 logger.warn(LOCAL_IMPORT_LOG_TAG) {
                     "direct-path-scan-denied source=$sourceId root=${root.absolutePath} " +
-                        "directLocalFileAccess=$directLocalFileAccess"
+                        "directLocalFileAccess=${hasDirectLocalFileAccess(context)} " +
+                        "directLocalFileReadAccess=$directLocalFileReadAccess"
                 }
             }
         val treeUri = Uri.parse(selection.persistentReference)
         val resolvedDirectory = resolveTreeUriToDirectory(context, treeUri)
         logger.info(LOCAL_IMPORT_LOG_TAG) {
-            "resolve-tree-uri source=$sourceId treeUri=$treeUri directLocalFileAccess=${hasDirectLocalFileAccess(context)} " +
+            "resolve-tree-uri source=$sourceId treeUri=$treeUri " +
+                "directLocalFileAccess=${hasDirectLocalFileAccess(context)} " +
+                "directLocalFileReadAccess=$directLocalFileReadAccess " +
                 "resolvedDirectory=${resolvedDirectory?.absolutePath ?: "null"}"
         }
         resolvedDirectory
@@ -3546,11 +3567,6 @@ private fun Format.toPlaybackAudioFormat(): PlaybackAudioFormat? {
         samplingRateHz = samplingRateHz,
         channelCount = channelCount,
     )
-}
-
-private object IntentFlags {
-    const val ReadWriteUriPermission =
-        android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION
 }
 
 private const val LOCAL_IMPORT_LOG_TAG = "LocalImport"
