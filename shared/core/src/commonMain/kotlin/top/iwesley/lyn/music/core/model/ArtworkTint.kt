@@ -3,6 +3,7 @@ package top.iwesley.lyn.music.core.model
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.pow
 import kotlin.math.roundToInt
 
 data class ArtworkTintTheme(
@@ -17,6 +18,341 @@ data class PlaybackArtworkBackgroundPalette(
     val secondaryColorArgb: Int,
     val tertiaryColorArgb: Int,
 )
+
+/**
+ * Full-screen player background color and readability scrim specification.
+ * Separate from [PlaybackArtworkBackgroundPalette] so lyrics share cards keep
+ * their existing palette behavior untouched.
+ */
+data class PlayerArtworkBackgroundSpec(
+    val baseColorArgb: Int,
+    val fallbackPrimaryArgb: Int,
+    val fallbackSecondaryArgb: Int,
+    val coverAlpha: Float = PLAYER_BACKGROUND_DEFAULT_COVER_ALPHA,
+    val uniformScrimAlpha: Float = PLAYER_BACKGROUND_BASE_UNIFORM_SCRIM_ALPHA,
+    val topScrimAlpha: Float = PLAYER_BACKGROUND_BASE_TOP_SCRIM_ALPHA,
+    val middleScrimAlpha: Float = PLAYER_BACKGROUND_BASE_MIDDLE_SCRIM_ALPHA,
+    val bottomScrimAlpha: Float = PLAYER_BACKGROUND_BASE_BOTTOM_SCRIM_ALPHA,
+)
+
+val DEFAULT_PLAYER_ARTWORK_BACKGROUND_SPEC = PlayerArtworkBackgroundSpec(
+    baseColorArgb = 0xFF141416.toInt(),
+    fallbackPrimaryArgb = 0xFF222328.toInt(),
+    fallbackSecondaryArgb = 0xFF1B1C20.toInt(),
+)
+
+/**
+ * Derives a player background base color and monotonic readability scrim from
+ * the cover artwork. Hue/saturation favor vivid pixels and the lower half while
+ * overall brightness stays decoupled so dark covers remain deep. Scrim alphas
+ * are computed directly on per-pixel composited colors so primary readable text
+ * (white at >= 0.88 alpha) achieves WCAG AA (>= 4.5:1) across every vertical
+ * position even on pure-white or split light/dark covers.
+ */
+fun derivePlayerArtworkBackgroundSpec(
+    sourcePixels: IntArray,
+    sourceWidth: Int,
+    sourceHeight: Int,
+    blurredPixels: IntArray = sourcePixels,
+    blurredWidth: Int = sourceWidth,
+    blurredHeight: Int = sourceHeight,
+): PlayerArtworkBackgroundSpec {
+    if (sourceWidth <= 0 || sourceHeight <= 0 || sourcePixels.size < sourceWidth * sourceHeight) {
+        return DEFAULT_PLAYER_ARTWORK_BACKGROUND_SPEC
+    }
+    val sampleGrid = if (sourceWidth == DEFAULT_ARTWORK_SAMPLE_GRID_SIZE &&
+        sourceHeight == DEFAULT_ARTWORK_SAMPLE_GRID_SIZE &&
+        sourcePixels.size == DEFAULT_ARTWORK_SAMPLE_GRID_SIZE * DEFAULT_ARTWORK_SAMPLE_GRID_SIZE
+    ) {
+        sourcePixels
+    } else {
+        downsampleArgbPixels(sourcePixels, sourceWidth, sourceHeight, DEFAULT_ARTWORK_SAMPLE_GRID_SIZE)
+    }
+    if (sampleGrid.isEmpty()) return DEFAULT_PLAYER_ARTWORK_BACKGROUND_SPEC
+
+    val side = DEFAULT_ARTWORK_SAMPLE_GRID_SIZE
+    var sumR = 0.0
+    var sumG = 0.0
+    var sumB = 0.0
+    var totalWeight = 0.0
+    var brightnessSum = 0.0
+    var brightnessWeight = 0.0
+    var vividWeightSum = 0.0
+
+    for (row in 0 until side) {
+        val rowWeight = if (row >= side / 2) 1.8 else 1.0
+        val rowOffset = row * side
+        for (col in 0 until side) {
+            val argb = sampleGrid[rowOffset + col]
+            val alpha = argbAlpha(argb)
+            if (alpha < 0.35f) continue
+            val red = ((argb ushr 16) and 0xFF) / 255.0
+            val green = ((argb ushr 8) and 0xFF) / 255.0
+            val blue = (argb and 0xFF) / 255.0
+            val maxChannel = max(red, max(green, blue))
+            val minChannel = min(red, min(green, blue))
+            val saturation = if (maxChannel > 0.0) (maxChannel - minChannel) / maxChannel else 0.0
+            val brightness = maxChannel
+            val colorWeight = (saturation * brightness + 0.05) * rowWeight
+            sumR += red * colorWeight
+            sumG += green * colorWeight
+            sumB += blue * colorWeight
+            totalWeight += colorWeight
+            if (saturation >= 0.12) {
+                vividWeightSum += saturation * rowWeight
+            }
+            brightnessSum += brightness * rowWeight
+            brightnessWeight += rowWeight
+        }
+    }
+    if (totalWeight <= 0.0 || brightnessWeight <= 0.0) {
+        return DEFAULT_PLAYER_ARTWORK_BACKGROUND_SPEC
+    }
+
+    val avgR = (sumR / totalWeight).toFloat().coerceIn(0f, 1f)
+    val avgG = (sumG / totalWeight).toFloat().coerceIn(0f, 1f)
+    val avgB = (sumB / totalWeight).toFloat().coerceIn(0f, 1f)
+    val avgArgb = (0xFF shl 24) or
+        ((avgR * 255f).roundToInt().coerceIn(0, 255) shl 16) or
+        ((avgG * 255f).roundToInt().coerceIn(0, 255) shl 8) or
+        (avgB * 255f).roundToInt().coerceIn(0, 255)
+    val avgHsl = argbToHsl(avgArgb)
+    val avgBrightness = (brightnessSum / brightnessWeight).toFloat().coerceIn(0f, 1f)
+
+    // Keep grayscale / near-monochrome covers genuinely neutral instead of tinting them blue.
+    val isNeutral = avgHsl[1] < 0.09f || (vividWeightSum / brightnessWeight) < 0.04
+    val baseSaturation = if (isNeutral) {
+        min(avgHsl[1] * 0.35f, 0.04f)
+    } else {
+        avgHsl[1].coerceIn(0.16f, 0.56f)
+    }
+    // Overall lightness ignores vividness so dark covers with a small bright logo stay dark.
+    val rawBaseLightness = (0.10f + avgBrightness * 0.16f).coerceIn(0.10f, 0.24f)
+    val baseColorArgb = clampArgbRelativeLuminance(
+        argb = hslToArgb(avgHsl[0], baseSaturation, rawBaseLightness),
+        maxLuminance = PLAYER_BACKGROUND_BASE_MAX_LUMINANCE,
+    )
+    val fallbackPrimaryArgb = clampArgbRelativeLuminance(
+        argb = hslToArgb(
+            hue = avgHsl[0],
+            saturation = if (isNeutral) baseSaturation else (baseSaturation * 0.92f).coerceIn(0.18f, 0.50f),
+            lightness = (rawBaseLightness + 0.12f).coerceIn(0.18f, 0.32f),
+        ),
+        maxLuminance = 0.16f,
+    )
+    val fallbackSecondaryArgb = clampArgbRelativeLuminance(
+        argb = hslToArgb(
+            hue = if (isNeutral) avgHsl[0] else avgHsl[0] + 32f,
+            saturation = if (isNeutral) baseSaturation * 0.7f else (baseSaturation * 0.78f).coerceIn(0.14f, 0.42f),
+            lightness = (rawBaseLightness + 0.06f).coerceIn(0.14f, 0.26f),
+        ),
+        maxLuminance = 0.12f,
+    )
+
+    val evalPixels = if (blurredWidth > 0 && blurredHeight > 0 && blurredPixels.size >= blurredWidth * blurredHeight) {
+        blurredPixels
+    } else {
+        sampleGrid
+    }
+    val evalWidth = if (evalPixels === blurredPixels) blurredWidth else side
+    val evalHeight = if (evalPixels === blurredPixels) blurredHeight else side
+
+    val (uniformScrim, topScrim, middleScrim, bottomScrim) = solveAdaptiveMonotonicScrim(
+        pixels = evalPixels,
+        width = evalWidth,
+        height = evalHeight,
+        baseColorArgb = baseColorArgb,
+        coverAlpha = PLAYER_BACKGROUND_DEFAULT_COVER_ALPHA,
+    )
+
+    return PlayerArtworkBackgroundSpec(
+        baseColorArgb = baseColorArgb,
+        fallbackPrimaryArgb = fallbackPrimaryArgb,
+        fallbackSecondaryArgb = fallbackSecondaryArgb,
+        coverAlpha = PLAYER_BACKGROUND_DEFAULT_COVER_ALPHA,
+        uniformScrimAlpha = uniformScrim,
+        topScrimAlpha = topScrim,
+        middleScrimAlpha = middleScrim,
+        bottomScrimAlpha = bottomScrim,
+    )
+}
+
+/**
+ * WCAG 2.1 relative luminance in linear sRGB (0.0 = black, 1.0 = white).
+ */
+fun argbRelativeLuminance(argb: Int): Float {
+    fun linearize(channel: Int): Double {
+        val value = (channel and 0xFF) / 255.0
+        return if (value <= 0.03928) value / 12.92 else ((value + 0.055) / 1.055).pow(2.4)
+    }
+    val r = linearize(argb ushr 16)
+    val g = linearize(argb ushr 8)
+    val b = linearize(argb)
+    return (0.2126 * r + 0.7152 * g + 0.0722 * b).toFloat()
+}
+
+/**
+ * WCAG 2.1 contrast ratio between two opaque ARGB colors (1.0 .. 21.0).
+ */
+fun wcagContrastRatio(firstArgb: Int, secondArgb: Int): Float {
+    val l1 = argbRelativeLuminance(firstArgb)
+    val l2 = argbRelativeLuminance(secondArgb)
+    val lighter = max(l1, l2)
+    val darker = min(l1, l2)
+    return (lighter + 0.05f) / (darker + 0.05f)
+}
+
+/**
+ * Composites [foregroundArgb] at [foregroundAlpha] over an opaque [backgroundArgb] in sRGB.
+ */
+fun compositeOverOpaque(
+    foregroundArgb: Int,
+    foregroundAlpha: Float,
+    backgroundArgb: Int,
+): Int {
+    val alpha = foregroundAlpha.coerceIn(0f, 1f)
+    val inv = 1f - alpha
+    val fr = (foregroundArgb ushr 16) and 0xFF
+    val fg = (foregroundArgb ushr 8) and 0xFF
+    val fb = foregroundArgb and 0xFF
+    val br = (backgroundArgb ushr 16) and 0xFF
+    val bg = (backgroundArgb ushr 8) and 0xFF
+    val bb = backgroundArgb and 0xFF
+    val r = (fr * alpha + br * inv).roundToInt().coerceIn(0, 255)
+    val g = (fg * alpha + bg * inv).roundToInt().coerceIn(0, 255)
+    val b = (fb * alpha + bb * inv).roundToInt().coerceIn(0, 255)
+    return (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+}
+
+private fun clampArgbRelativeLuminance(argb: Int, maxLuminance: Float): Int {
+    if (argbRelativeLuminance(argb) <= maxLuminance) return argb
+    val hsl = argbToHsl(argb)
+    var low = 0f
+    var high = hsl[2]
+    var best = hslToArgb(hsl[0], hsl[1], 0f)
+    repeat(14) {
+        val mid = (low + high) * 0.5f
+        val candidate = hslToArgb(hsl[0], hsl[1], mid)
+        if (argbRelativeLuminance(candidate) <= maxLuminance) {
+            best = candidate
+            low = mid
+        } else {
+            high = mid
+        }
+    }
+    return best
+}
+
+private data class AdaptiveScrimAlphas(
+    val uniform: Float,
+    val top: Float,
+    val middle: Float,
+    val bottom: Float,
+)
+
+private fun solveAdaptiveMonotonicScrim(
+    pixels: IntArray,
+    width: Int,
+    height: Int,
+    baseColorArgb: Int,
+    coverAlpha: Float,
+): AdaptiveScrimAlphas {
+    // Evaluate over a compact grid of blurred pixels (<= 32x32) while inspecting
+    // every sampled pixel AFTER compositing over baseColorArgb so hue-dependent
+    // luminance shifts are accounted for accurately.
+    val stepX = if (width * height <= 40_000) 1 else max(1, width / 48)
+    val stepY = if (width * height <= 40_000) 1 else max(1, height / 48)
+
+    // Account for centered scale crop while keeping conservative full-frame coverage
+    // across both portrait and landscape aspect ratios.
+    val midRow = (height * PLAYER_BACKGROUND_MIDDLE_STOP).roundToInt().coerceIn(1, height)
+    var upperWorstAfterCover = baseColorArgb
+    var upperWorstLum = argbRelativeLuminance(baseColorArgb)
+    var lowerWorstAfterCover = baseColorArgb
+    var lowerWorstLum = upperWorstLum
+
+    var y = 0
+    while (y < height) {
+        val rowOffset = y * width
+        val isUpper = y < midRow
+        var x = 0
+        while (x < width) {
+            val pixel = pixels[rowOffset + x]
+            val effectiveAlpha = coverAlpha * argbAlpha(pixel)
+            val composited = compositeOverOpaque(pixel, effectiveAlpha, baseColorArgb)
+            val lum = argbRelativeLuminance(composited)
+            if (isUpper) {
+                if (lum > upperWorstLum) {
+                    upperWorstLum = lum
+                    upperWorstAfterCover = composited
+                }
+            } else {
+                if (lum > lowerWorstLum) {
+                    lowerWorstLum = lum
+                    lowerWorstAfterCover = composited
+                }
+            }
+            x += stepX
+        }
+        y += stepY
+    }
+
+    val uniform = PLAYER_BACKGROUND_BASE_UNIFORM_SCRIM_ALPHA
+    val upperAfterUniform = compositeOverOpaque(OPAQUE_BLACK_ARGB, uniform, upperWorstAfterCover)
+    val lowerAfterUniform = compositeOverOpaque(OPAQUE_BLACK_ARGB, uniform, lowerWorstAfterCover)
+
+    val requiredTop = minBlackScrimForPrimaryTextContrast(
+        backgroundAfterUniformArgb = upperAfterUniform,
+        minAlpha = PLAYER_BACKGROUND_BASE_TOP_SCRIM_ALPHA,
+    )
+    val requiredLower = minBlackScrimForPrimaryTextContrast(
+        backgroundAfterUniformArgb = lowerAfterUniform,
+        minAlpha = PLAYER_BACKGROUND_BASE_MIDDLE_SCRIM_ALPHA,
+    )
+    // Monotonic non-decreasing scrim guarantees that no linear interpolation point
+    // between 0%..52% or 52%..100% can dip below the required darkening floor.
+    val middle = max(requiredTop, requiredLower)
+    val bottom = max(PLAYER_BACKGROUND_BASE_BOTTOM_SCRIM_ALPHA, middle)
+    return AdaptiveScrimAlphas(
+        uniform = uniform,
+        top = requiredTop,
+        middle = middle,
+        bottom = bottom,
+    )
+}
+
+private fun minBlackScrimForPrimaryTextContrast(
+    backgroundAfterUniformArgb: Int,
+    minAlpha: Float,
+): Float {
+    if (meetsPrimaryTextContrast(backgroundAfterUniformArgb, minAlpha)) {
+        return minAlpha
+    }
+    var low = minAlpha
+    var high = 0.88f
+    repeat(14) {
+        val mid = (low + high) * 0.5f
+        if (meetsPrimaryTextContrast(backgroundAfterUniformArgb, mid)) {
+            high = mid
+        } else {
+            low = mid
+        }
+    }
+    return high.coerceIn(minAlpha, 0.88f)
+}
+
+private fun meetsPrimaryTextContrast(
+    backgroundAfterUniformArgb: Int,
+    blackScrimAlpha: Float,
+): Boolean {
+    val finalBackground = compositeOverOpaque(OPAQUE_BLACK_ARGB, blackScrimAlpha, backgroundAfterUniformArgb)
+    val foreground = compositeOverOpaque(
+        foregroundArgb = OPAQUE_WHITE_ARGB,
+        foregroundAlpha = PLAYER_BACKGROUND_PRIMARY_TEXT_ALPHA,
+        backgroundArgb = finalBackground,
+    )
+    return wcagContrastRatio(foreground, finalBackground) >= PLAYER_BACKGROUND_MIN_PRIMARY_TEXT_CONTRAST
+}
 
 fun deriveArtworkTintTheme(sampledPixels: Iterable<Int>): ArtworkTintTheme? {
     val binCount = 18
@@ -129,6 +465,17 @@ fun argbWithAlpha(argb: Int, alpha: Float): Int {
 
 private const val PLAYBACK_BACKGROUND_COLOR_COUNT = 3
 private const val PLAYBACK_BACKGROUND_MIN_HUE_DISTANCE = 28f
+private const val PLAYER_BACKGROUND_DEFAULT_COVER_ALPHA = 0.78f
+private const val PLAYER_BACKGROUND_BASE_UNIFORM_SCRIM_ALPHA = 0.18f
+private const val PLAYER_BACKGROUND_BASE_TOP_SCRIM_ALPHA = 0.08f
+private const val PLAYER_BACKGROUND_BASE_MIDDLE_SCRIM_ALPHA = 0.18f
+private const val PLAYER_BACKGROUND_BASE_BOTTOM_SCRIM_ALPHA = 0.52f
+private const val PLAYER_BACKGROUND_MIDDLE_STOP = 0.52f
+private const val PLAYER_BACKGROUND_BASE_MAX_LUMINANCE = 0.10f
+private const val PLAYER_BACKGROUND_PRIMARY_TEXT_ALPHA = 0.88f
+private const val PLAYER_BACKGROUND_MIN_PRIMARY_TEXT_CONTRAST = 4.55f
+private const val OPAQUE_BLACK_ARGB = 0xFF000000.toInt()
+private const val OPAQUE_WHITE_ARGB = 0xFFFFFFFF.toInt()
 
 private fun argbAlpha(argb: Int): Float = ((argb ushr 24) and 0xFF) / 255f
 

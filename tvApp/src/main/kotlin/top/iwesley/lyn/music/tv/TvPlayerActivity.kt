@@ -285,10 +285,6 @@ private fun TvPlayerScreen(
         artworkCacheKey = trackArtworkCacheKey(track),
         artworkCacheStore = artworkCacheStore,
     )
-    val backgroundColors = rememberTvPlaybackBackgroundColors(
-        artworkModel = artwork.target,
-        artworkCacheVersion = artwork.cacheVersion,
-    )
     val lyricsTitle = run {
         val artistName = snapshot.currentDisplayArtistName
             ?.takeIf { it.isNotBlank() }
@@ -322,8 +318,9 @@ private fun TvPlayerScreen(
     Box(modifier = Modifier.fillMaxSize()) {
         TvPlaybackArtworkBackground(
             artworkModel = artwork.target,
-            artworkMemoryCacheKey = artwork.memoryCacheKey,
-            colors = backgroundColors,
+            artworkTargetVersion = artwork.targetVersion,
+            artworkCacheVersion = artwork.cacheVersion,
+            artworkTargetPending = artwork.targetPending,
             modifier = Modifier.fillMaxSize(),
         )
         Column(
@@ -1039,7 +1036,9 @@ private fun TvPlayerArtworkImage(
 
 private data class TvPlayerArtworkModel(
     val target: String?,
+    val targetVersion: String?,
     val cacheVersion: Long,
+    val targetPending: Boolean,
     val memoryCacheKey: String?,
 )
 
@@ -1068,28 +1067,44 @@ private fun rememberTvPlayerArtworkModel(
         requestToken,
         artworkCacheStore,
     ) {
-        val target = withContext(Dispatchers.IO) {
-            when {
+        val (target, targetVersion) = withContext(Dispatchers.IO) {
+            val resolved = when {
                 normalized == null -> null
                 requestCacheKey != null -> artworkCacheStore.cache(normalized, requestCacheKey)?.locator
                     ?: resolveArtworkCacheTarget(normalized)
                 else -> resolveArtworkCacheTarget(normalized)
             }
+            resolved to resolveTvLocalArtworkVersion(resolved)
         }
         value = TvPlayerArtworkResolution(
             requestToken = requestToken,
             target = target,
+            targetVersion = targetVersion,
         )
     }
     val model = resolution.targetFor(requestToken)
     return TvPlayerArtworkModel(
         target = model,
+        targetVersion = resolution.targetVersionFor(requestToken),
         cacheVersion = cacheVersion,
+        targetPending = resolution.isPendingFor(requestToken),
         memoryCacheKey = tvPlayerArtworkMemoryCacheKey(
             artworkIdentity = requestToken.memoryCacheIdentity(),
             artworkCacheVersion = cacheVersion,
         ),
     )
+}
+
+private fun resolveTvLocalArtworkVersion(target: String?): String? {
+    val trimmed = target?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    val file = when {
+        trimmed.startsWith("file://", ignoreCase = true) ->
+            runCatching { java.io.File(java.net.URI(trimmed)) }.getOrNull()
+                ?: java.io.File(trimmed.removePrefix("file://"))
+        trimmed.startsWith("/", ignoreCase = false) -> java.io.File(trimmed)
+        else -> null
+    }
+    return file?.takeIf { it.isFile }?.let { "${it.length()}:${it.lastModified()}" }
 }
 
 @Composable

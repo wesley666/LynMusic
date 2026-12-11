@@ -6,8 +6,16 @@ import top.iwesley.lyn.music.resources.*
 import top.iwesley.lyn.music.core.model.uiPlural
 import top.iwesley.lyn.music.core.model.uiText
 import top.iwesley.lyn.music.core.model.UiText
+import top.iwesley.lyn.music.core.model.DEFAULT_PLAYER_ARTWORK_BACKGROUND_SPEC
+import top.iwesley.lyn.music.core.model.PlayerArtworkBackgroundSpec
+import top.iwesley.lyn.music.platform.PreparedPlaybackBackgroundState
+import top.iwesley.lyn.music.platform.drawPlaybackBackgroundDither
+import top.iwesley.lyn.music.platform.drawPreparedPlaybackBackgroundWithFallback
+import top.iwesley.lyn.music.platform.rememberPreparedPlaybackBackground
+import top.iwesley.lyn.music.platform.supportsSinglePassPlaybackBackgroundShader
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.FastOutLinearInEasing
@@ -113,13 +121,13 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.graphicsLayer
@@ -169,7 +177,6 @@ import top.iwesley.lyn.music.feature.player.SLEEP_TIMER_PRESET_MINUTES
 import top.iwesley.lyn.music.feature.player.SleepTimerState
 import top.iwesley.lyn.music.feature.player.normalizeSleepTimerMinutes
 import top.iwesley.lyn.music.automotive.ui.platform.PlatformBackHandler
-import top.iwesley.lyn.music.platform.rememberPlatformArtworkBitmap
 import top.iwesley.lyn.music.ui.LynMusicTheme
 import top.iwesley.lyn.music.ui.heroGlow
 import top.iwesley.lyn.music.ui.mainShellColors
@@ -1094,34 +1101,63 @@ private fun PlayerOverlay(
     val presentation = currentPlayerPresentation()
     val snapshot = state.effectiveSnapshot
     val track = snapshot.currentTrack ?: return
-    val defaultBackgroundColor = Color(0xFF232325)
     var isPureModeRequested by remember { mutableStateOf(false) }
     val artworkLocator = snapshot.currentDisplayArtworkLocator
     val artworkCacheKey = trackArtworkCacheKey(track)
-    val paletteArtworkBitmap = rememberPlatformArtworkBitmap(
+    val preparedBackground = rememberPreparedPlaybackBackground(
         locator = artworkLocator,
         artworkCacheKey = artworkCacheKey,
-        maxDecodeSizePx = ArtworkDecodeSize.Palette,
-    )
-    val backgroundPalette = rememberPlaybackArtworkBackgroundPalette(
-        artworkBitmap = paletteArtworkBitmap,
         enabled = true,
     )
+    var displayedBackground by remember {
+        mutableStateOf(
+            resolveAutomotiveDisplayedPlaybackBackground(
+                previous = AutomotiveDisplayedPlaybackBackground.Initial,
+                incoming = preparedBackground,
+            ),
+        )
+    }
+    LaunchedEffect(preparedBackground) {
+        displayedBackground = resolveAutomotiveDisplayedPlaybackBackground(
+            previous = displayedBackground,
+            incoming = preparedBackground,
+        )
+    }
+    val activeSpec = displayedBackground.spec
     val backgroundBaseColor by animateColorAsState(
-        targetValue = backgroundPalette?.baseColor ?: defaultBackgroundColor,
+        targetValue = Color(activeSpec.baseColorArgb),
+        animationSpec = tween(durationMillis = PLAYER_BACKGROUND_TRANSITION_MS, easing = FastOutSlowInEasing),
         label = "player-background-base",
     )
-    val backgroundPrimaryColor by animateColorAsState(
-        targetValue = backgroundPalette?.primaryColor ?: Color.Transparent,
-        label = "player-background-primary",
+    val fallbackPrimaryColor by animateColorAsState(
+        targetValue = Color(activeSpec.fallbackPrimaryArgb),
+        animationSpec = tween(durationMillis = PLAYER_BACKGROUND_TRANSITION_MS, easing = FastOutSlowInEasing),
+        label = "player-background-fallback-primary",
     )
-    val backgroundSecondaryColor by animateColorAsState(
-        targetValue = backgroundPalette?.secondaryColor ?: Color.Transparent,
-        label = "player-background-secondary",
+    val fallbackSecondaryColor by animateColorAsState(
+        targetValue = Color(activeSpec.fallbackSecondaryArgb),
+        animationSpec = tween(durationMillis = PLAYER_BACKGROUND_TRANSITION_MS, easing = FastOutSlowInEasing),
+        label = "player-background-fallback-secondary",
     )
-    val backgroundTertiaryColor by animateColorAsState(
-        targetValue = backgroundPalette?.tertiaryColor ?: Color.Transparent,
-        label = "player-background-tertiary",
+    val uniformScrimAlpha by animateFloatAsState(
+        targetValue = activeSpec.uniformScrimAlpha,
+        animationSpec = tween(durationMillis = PLAYER_BACKGROUND_TRANSITION_MS, easing = FastOutSlowInEasing),
+        label = "player-background-scrim-uniform",
+    )
+    val topScrimAlpha by animateFloatAsState(
+        targetValue = activeSpec.topScrimAlpha,
+        animationSpec = tween(durationMillis = PLAYER_BACKGROUND_TRANSITION_MS, easing = FastOutSlowInEasing),
+        label = "player-background-scrim-top",
+    )
+    val middleScrimAlpha by animateFloatAsState(
+        targetValue = activeSpec.middleScrimAlpha,
+        animationSpec = tween(durationMillis = PLAYER_BACKGROUND_TRANSITION_MS, easing = FastOutSlowInEasing),
+        label = "player-background-scrim-middle",
+    )
+    val bottomScrimAlpha by animateFloatAsState(
+        targetValue = activeSpec.bottomScrimAlpha,
+        animationSpec = tween(durationMillis = PLAYER_BACKGROUND_TRANSITION_MS, easing = FastOutSlowInEasing),
+        label = "player-background-scrim-bottom",
     )
     val lyricsSettingsBackdrop = rememberPlayerLyricsBackdrop(presentation.isLyricsStyleVisible)
     Surface(
@@ -1129,79 +1165,89 @@ private fun PlayerOverlay(
         color = backgroundBaseColor,
     ) {
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-            if (shouldRenderPlaybackBackgroundArtwork(platform, artworkLocator)) {
-                LynArtworkImage(
-                    artworkLocator = artworkLocator,
-                    contentDescription = null,
-                    artworkCacheKey = artworkCacheKey,
-                    contentScale = ContentScale.Crop,
-                    maxDecodeSizePx = ArtworkDecodeSize.Player,
-                    retainPreviousWhileLoading = true,
-                    modifier = Modifier
-                        .matchParentSize()
-                        .graphicsLayer(scaleX = 1.16f, scaleY = 1.16f)
-                        .blur(86.dp)
-                        .alpha(0.30f),
-                )
-            }
-            Canvas(
-                modifier = Modifier
-                    .matchParentSize(),
-            ) {
-                val radius = maxOf(size.width, size.height)
-                drawRect(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            backgroundPrimaryColor.copy(alpha = 0.58f),
-                            Color.Transparent,
-                        ),
-                        center = Offset(size.width * 0.06f, size.height * 0.72f),
-                        radius = radius * 0.82f,
-                    ),
-                )
-                drawRect(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            backgroundSecondaryColor.copy(alpha = 0.48f),
-                            Color.Transparent,
-                        ),
-                        center = Offset(size.width * 0.98f, size.height * 0.16f),
-                        radius = radius * 0.76f,
-                    ),
-                )
-                drawRect(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            backgroundTertiaryColor.copy(alpha = 0.36f),
-                            Color.Transparent,
-                        ),
-                        center = Offset(size.width * 0.52f, size.height * 0.48f),
-                        radius = radius * 0.64f,
-                    ),
-                )
-                drawRect(
-                    brush = Brush.linearGradient(
-                        colors = listOf(
-                            Color.Transparent,
-                            backgroundSecondaryColor.copy(alpha = 0.24f),
-                            Color.Transparent,
-                        ),
-                        start = Offset.Zero,
-                        end = Offset(size.width, size.height),
-                    ),
-                )
-                drawRect(color = Color.Black.copy(alpha = 0.18f))
-                drawRect(
-                    brush = Brush.verticalGradient(
-                        colors = listOf(
-                            Color.Black.copy(alpha = 0.08f),
-                            Color.Transparent,
-                            Color.Black.copy(alpha = 0.24f),
-                        ),
-                        startY = 0f,
-                        endY = size.height,
-                    ),
-                )
+            Crossfade(
+                targetState = displayedBackground.artworkFrame,
+                animationSpec = tween(
+                    durationMillis = PLAYER_BACKGROUND_TRANSITION_MS,
+                    easing = FastOutSlowInEasing,
+                ),
+                label = "automotive-player-background-artwork",
+                modifier = Modifier.matchParentSize(),
+            ) { frame ->
+                if (frame != null && supportsSinglePassPlaybackBackgroundShader(frame.nativeHandle)) {
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        drawPreparedPlaybackBackgroundWithFallback(
+                            blurredBitmap = frame.blurredBitmap,
+                            nativeHandle = frame.nativeHandle,
+                            baseColor = backgroundBaseColor,
+                            coverAlpha = frame.coverAlpha,
+                            artworkScale = PLAYER_BACKGROUND_ARTWORK_SCALE,
+                            uniformScrimAlpha = uniformScrimAlpha,
+                            topScrimAlpha = topScrimAlpha,
+                            middleScrimAlpha = middleScrimAlpha,
+                            bottomScrimAlpha = bottomScrimAlpha,
+                        )
+                    }
+                } else {
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        if (frame != null) {
+                            Image(
+                                bitmap = frame.blurredBitmap,
+                                contentDescription = null,
+                                contentScale = ContentScale.Crop,
+                                filterQuality = FilterQuality.High,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .graphicsLayer(
+                                        scaleX = PLAYER_BACKGROUND_ARTWORK_SCALE,
+                                        scaleY = PLAYER_BACKGROUND_ARTWORK_SCALE,
+                                    )
+                                    .alpha(frame.coverAlpha),
+                            )
+                        }
+                        Canvas(modifier = Modifier.fillMaxSize()) {
+                            if (frame == null) {
+                                val radius = maxOf(size.width, size.height)
+                                drawRect(
+                                    brush = Brush.radialGradient(
+                                        colors = listOf(
+                                            fallbackPrimaryColor.copy(alpha = 0.42f),
+                                            Color.Transparent,
+                                        ),
+                                        center = Offset(size.width * 0.16f, size.height * 0.70f),
+                                        radius = radius * 0.80f,
+                                    ),
+                                )
+                                drawRect(
+                                    brush = Brush.radialGradient(
+                                        colors = listOf(
+                                            fallbackSecondaryColor.copy(alpha = 0.34f),
+                                            Color.Transparent,
+                                        ),
+                                        center = Offset(size.width * 0.88f, size.height * 0.22f),
+                                        radius = radius * 0.72f,
+                                    ),
+                                )
+                            }
+                            drawRect(color = Color.Black.copy(alpha = uniformScrimAlpha))
+                            val upperMidScrimAlpha = topScrimAlpha + (middleScrimAlpha - topScrimAlpha) * 0.56f
+                            val smoothedMiddleScrimAlpha = middleScrimAlpha + (bottomScrimAlpha - middleScrimAlpha) * 0.06f
+                            val lowerMidScrimAlpha = middleScrimAlpha + (bottomScrimAlpha - middleScrimAlpha) * 0.52f
+                            drawRect(
+                                brush = Brush.verticalGradient(
+                                    0.0f to Color.Black.copy(alpha = topScrimAlpha),
+                                    0.28f to Color.Black.copy(alpha = upperMidScrimAlpha),
+                                    0.52f to Color.Black.copy(alpha = smoothedMiddleScrimAlpha),
+                                    0.76f to Color.Black.copy(alpha = lowerMidScrimAlpha),
+                                    1.0f to Color.Black.copy(alpha = bottomScrimAlpha),
+                                    startY = 0f,
+                                    endY = size.height,
+                                ),
+                            )
+                            drawPlaybackBackgroundDither()
+                        }
+                    }
+                }
             }
             val layoutProfile = AutomotiveLayoutProfile(maxWidth = maxWidth, maxHeight = maxHeight)
             val menuHost = remember(presentation, layoutProfile.orientation, presentation.isExpanded) { Any() }
@@ -1275,7 +1321,7 @@ private fun PlayerOverlay(
                 AutomotiveLandscapePlayerOverlayContent(
                     state = state,
                     track = track,
-                    artworkBitmap = paletteArtworkBitmap,
+                    artworkBitmap = null,
                     appDisplayScalePreset = appDisplayScalePreset,
                     isPureMode = isPureMode,
                     playerArtworkStyle = playerArtworkStyle,
@@ -1503,6 +1549,83 @@ internal fun shouldRenderPlaybackBackgroundArtwork(
     return platform.capabilities.supportsPlaybackBackgroundArtworkBlur &&
         !artworkLocator.isNullOrBlank()
 }
+
+internal data class AutomotivePlaybackBackgroundArtworkFrame(
+    val identity: Any,
+    val blurredBitmap: ImageBitmap,
+    val coverAlpha: Float,
+    val nativeHandle: Any? = null,
+)
+
+internal data class AutomotiveDisplayedPlaybackBackground(
+    val artworkFrame: AutomotivePlaybackBackgroundArtworkFrame?,
+    val spec: PlayerArtworkBackgroundSpec,
+) {
+    companion object {
+        val Initial = AutomotiveDisplayedPlaybackBackground(
+            artworkFrame = null,
+            spec = applyAutomotivePlaybackScrimFloor(DEFAULT_PLAYER_ARTWORK_BACKGROUND_SPEC),
+        )
+    }
+}
+
+internal fun applyAutomotivePlaybackScrimFloor(
+    spec: PlayerArtworkBackgroundSpec,
+): PlayerArtworkBackgroundSpec {
+    val uniform = maxOf(spec.uniformScrimAlpha, AUTOMOTIVE_MIN_UNIFORM_SCRIM_ALPHA)
+    val top = maxOf(spec.topScrimAlpha, AUTOMOTIVE_MIN_TOP_SCRIM_ALPHA)
+    val middle = maxOf(spec.middleScrimAlpha, AUTOMOTIVE_MIN_MIDDLE_SCRIM_ALPHA, top)
+    val bottom = maxOf(spec.bottomScrimAlpha, AUTOMOTIVE_MIN_BOTTOM_SCRIM_ALPHA, middle)
+    return spec.copy(
+        uniformScrimAlpha = uniform,
+        topScrimAlpha = top,
+        middleScrimAlpha = middle,
+        bottomScrimAlpha = bottom,
+    )
+}
+
+internal fun resolveAutomotiveDisplayedPlaybackBackground(
+    previous: AutomotiveDisplayedPlaybackBackground,
+    incoming: PreparedPlaybackBackgroundState,
+): AutomotiveDisplayedPlaybackBackground {
+    return when (incoming) {
+        PreparedPlaybackBackgroundState.Loading -> previous
+        is PreparedPlaybackBackgroundState.Ready -> {
+            val tunedSpec = applyAutomotivePlaybackScrimFloor(incoming.spec)
+            AutomotiveDisplayedPlaybackBackground(
+                artworkFrame = AutomotivePlaybackBackgroundArtworkFrame(
+                    identity = incoming.key,
+                    blurredBitmap = incoming.blurredBitmap,
+                    coverAlpha = tunedSpec.coverAlpha,
+                    nativeHandle = incoming.nativeHandle,
+                ),
+                spec = tunedSpec,
+            )
+        }
+        is PreparedPlaybackBackgroundState.Fallback -> {
+            val tunedSpec = applyAutomotivePlaybackScrimFloor(incoming.spec)
+            AutomotiveDisplayedPlaybackBackground(
+                artworkFrame = incoming.blurredBitmap?.let { bitmap ->
+                    AutomotivePlaybackBackgroundArtworkFrame(
+                        identity = AUTOMOTIVE_FALLBACK_BACKGROUND_FRAME_ID,
+                        blurredBitmap = bitmap,
+                        coverAlpha = tunedSpec.coverAlpha,
+                        nativeHandle = incoming.nativeHandle,
+                    )
+                },
+                spec = tunedSpec,
+            )
+        }
+    }
+}
+
+private const val PLAYER_BACKGROUND_TRANSITION_MS = 380
+private const val PLAYER_BACKGROUND_ARTWORK_SCALE = 1.04f
+private const val AUTOMOTIVE_FALLBACK_BACKGROUND_FRAME_ID = "automotive-playback-background-fallback"
+private const val AUTOMOTIVE_MIN_UNIFORM_SCRIM_ALPHA = 0.22f
+private const val AUTOMOTIVE_MIN_TOP_SCRIM_ALPHA = 0.10f
+private const val AUTOMOTIVE_MIN_MIDDLE_SCRIM_ALPHA = 0.20f
+private const val AUTOMOTIVE_MIN_BOTTOM_SCRIM_ALPHA = 0.54f
 
 @Composable
 private fun AutomotivePortraitPlayerPane(

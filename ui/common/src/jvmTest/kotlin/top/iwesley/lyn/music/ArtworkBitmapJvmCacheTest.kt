@@ -131,6 +131,30 @@ class ArtworkBitmapJvmCacheTest {
     }
 
     @Test
+    fun `cacheRemote false bypasses pre-existing stale disk cache for reused URL`() {
+        val temporaryUserHome = Files.createTempDirectory("lynmusic-player-bypass-cache-home")
+        val stalePayload = completePngPayload(0x01)
+        val freshPayload = completePngPayload(0x09)
+        val locator = "http://192.168.1.10:8080/current-cover.png"
+
+        // Seed disk cache with an earlier track's artwork at the same URL.
+        val cached = runBlocking {
+            loadJvmArtworkBytes(locator, cacheRemote = true, userHomePath = temporaryUserHome.absolutePathString()) {
+                stalePayload
+            }
+        }
+        assertContentEquals(stalePayload, cached)
+
+        // When cacheRemote = false, load must bypass the stale disk file and fetch fresh bytes.
+        val fresh = runBlocking {
+            loadJvmArtworkBytes(locator, cacheRemote = false, userHomePath = temporaryUserHome.absolutePathString()) {
+                freshPayload
+            }
+        }
+        assertContentEquals(freshPayload, fresh)
+    }
+
+    @Test
     fun `remote artwork with incomplete payload falls back without writing cache`() {
         val temporaryUserHome = Files.createTempDirectory("lynmusic-player-invalid-artwork-home")
         val expected = runBlocking { loadBundledDefaultCoverBytes() }

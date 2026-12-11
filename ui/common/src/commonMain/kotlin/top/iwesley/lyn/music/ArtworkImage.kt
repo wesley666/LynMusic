@@ -48,6 +48,7 @@ object ArtworkDecodeSize {
     const val Preview: Int = 1024
     const val Player: Int = 1536
     const val Palette: Int = 768
+    const val BackgroundBlur: Int = 192
 }
 
 internal data class LynArtworkModel(

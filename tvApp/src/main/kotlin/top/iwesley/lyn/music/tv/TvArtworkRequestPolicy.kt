@@ -12,11 +12,20 @@ internal data class TvPlayerArtworkRequestToken(
 internal data class TvPlayerArtworkResolution(
     val requestToken: TvPlayerArtworkRequestToken,
     val target: String?,
+    val targetVersion: String? = null,
 )
 
 internal fun TvPlayerArtworkResolution?.targetFor(
     currentRequestToken: TvPlayerArtworkRequestToken,
 ): String? = this?.takeIf { resolution -> resolution.requestToken == currentRequestToken }?.target
+
+internal fun TvPlayerArtworkResolution?.targetVersionFor(
+    currentRequestToken: TvPlayerArtworkRequestToken,
+): String? = this?.takeIf { resolution -> resolution.requestToken == currentRequestToken }?.targetVersion
+
+internal fun TvPlayerArtworkResolution?.isPendingFor(
+    currentRequestToken: TvPlayerArtworkRequestToken,
+): Boolean = currentRequestToken.artworkLocator != null && this?.requestToken != currentRequestToken
 
 internal data class TvLyricsSearchArtworkRequestToken(
     val artworkLocator: String?,

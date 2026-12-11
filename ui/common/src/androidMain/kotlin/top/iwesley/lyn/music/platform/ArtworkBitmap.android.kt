@@ -63,16 +63,34 @@ private suspend fun loadAndroidArtworkBitmap(
     locator: String?,
     cacheRemote: Boolean,
     maxDecodeSizePx: Int,
-): ImageBitmap? = withContext(Dispatchers.IO) {
+): ImageBitmap? {
+    return loadAndroidArtworkRawBitmapOrNull(
+        context = context,
+        locator = locator,
+        cacheRemote = cacheRemote,
+        maxDecodeSizePx = maxDecodeSizePx,
+    )?.asImageBitmap()
+}
+
+internal suspend fun loadAndroidArtworkRawBitmapOrNull(
+    context: Context,
+    locator: String?,
+    cacheRemote: Boolean,
+    maxDecodeSizePx: Int,
+): Bitmap? = withContext(Dispatchers.IO) {
     runCatching {
         val normalizedLocator = normalizedArtworkCacheLocator(locator) ?: return@runCatching null
         val targets = resolveArtworkCacheTargets(normalizedLocator)
         val target = targets.firstOrNull()?.value ?: return@runCatching null
-        val bitmap = when {
+        when {
             isRemoteArtworkTarget(target) -> {
                 val cacheDirectory = File(context.cacheDir, "artwork-cache").apply { mkdirs() }
                 val cacheKey = normalizedLocator.stableArtworkCacheHash()
-                val existingCacheFile = findValidAndroidArtworkCacheFile(cacheDirectory, cacheKey)
+                val existingCacheFile = if (cacheRemote) {
+                    findValidAndroidArtworkCacheFile(cacheDirectory, cacheKey)
+                } else {
+                    null
+                }
                 if (existingCacheFile != null) {
                     decodeAndroidArtworkFile(existingCacheFile.absolutePath, maxDecodeSizePx)
                 } else {
@@ -96,7 +114,6 @@ private suspend fun loadAndroidArtworkBitmap(
 
             else -> decodeAndroidArtworkFile(target, maxDecodeSizePx)
         }
-        bitmap?.asImageBitmap()
     }.getOrNull()
 }
 

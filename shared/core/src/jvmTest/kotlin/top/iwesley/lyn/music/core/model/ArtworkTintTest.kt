@@ -72,6 +72,130 @@ class ArtworkTintTest {
         assertNotEquals(palette.secondaryColorArgb, palette.tertiaryColorArgb)
         assertTrue(colorLightness(palette.baseColorArgb) <= 0.22f)
     }
+
+    @Test
+    fun `player background spec guarantees WCAG AA contrast for 0_88 white text across full height on pure white cover`() {
+        val size = 64
+        val whitePixels = IntArray(size * size) { opaqueColor(255, 255, 255) }
+        val blurred = blurArgbPixelsClampToEdge(whitePixels, size, size, radius = 6)
+
+        val spec = derivePlayerArtworkBackgroundSpec(
+            sourcePixels = whitePixels,
+            sourceWidth = size,
+            sourceHeight = size,
+            blurredPixels = blurred,
+            blurredWidth = size,
+            blurredHeight = size,
+        )
+
+        assertTrue(argbRelativeLuminance(spec.baseColorArgb) <= 0.105f)
+        assertTrue(spec.topScrimAlpha <= spec.middleScrimAlpha)
+        assertTrue(spec.middleScrimAlpha <= spec.bottomScrimAlpha)
+
+        val verticalPositions = listOf(0.0f, 0.05f, 0.10f, 0.25f, 0.52f, 0.75f, 1.0f)
+        for (y in verticalPositions) {
+            val scrimAlpha = interpolateVerticalScrim(spec, y)
+            val afterCover = compositeOverOpaque(opaqueColor(255, 255, 255), spec.coverAlpha, spec.baseColorArgb)
+            val afterUniform = compositeOverOpaque(0xFF000000.toInt(), spec.uniformScrimAlpha, afterCover)
+            val finalBackground = compositeOverOpaque(0xFF000000.toInt(), scrimAlpha, afterUniform)
+            val primaryTextForeground = compositeOverOpaque(0xFFFFFFFF.toInt(), 0.88f, finalBackground)
+            val contrast = wcagContrastRatio(primaryTextForeground, finalBackground)
+            assertTrue(contrast >= 4.5f, "Expected >= 4.5:1 at y=$y on pure white cover, got $contrast")
+        }
+    }
+
+    @Test
+    fun `player background spec preserves 4_5 contrast at intermediate y=10 percent on top-white bottom-black cover`() {
+        val width = 64
+        val height = 64
+        val splitPixels = IntArray(width * height) { index ->
+            val y = index / width
+            if (y < height / 2) opaqueColor(255, 255, 255) else opaqueColor(12, 12, 14)
+        }
+        val blurred = blurArgbPixelsClampToEdge(splitPixels, width, height, radius = 6)
+
+        val spec = derivePlayerArtworkBackgroundSpec(
+            sourcePixels = splitPixels,
+            sourceWidth = width,
+            sourceHeight = height,
+            blurredPixels = blurred,
+            blurredWidth = width,
+            blurredHeight = height,
+        )
+
+        assertTrue(spec.topScrimAlpha <= spec.middleScrimAlpha)
+        assertTrue(spec.middleScrimAlpha <= spec.bottomScrimAlpha)
+
+        for (yRow in 0 until height) {
+            val yFraction = yRow.toFloat() / (height - 1).toFloat()
+            val scrimAlpha = interpolateVerticalScrim(spec, yFraction)
+            val rowPixel = blurred[yRow * width + width / 2]
+            val afterCover = compositeOverOpaque(rowPixel, spec.coverAlpha, spec.baseColorArgb)
+            val afterUniform = compositeOverOpaque(0xFF000000.toInt(), spec.uniformScrimAlpha, afterCover)
+            val finalBackground = compositeOverOpaque(0xFF000000.toInt(), scrimAlpha, afterUniform)
+            val primaryTextForeground = compositeOverOpaque(0xFFFFFFFF.toInt(), 0.88f, finalBackground)
+            val contrast = wcagContrastRatio(primaryTextForeground, finalBackground)
+            assertTrue(contrast >= 4.5f, "Expected >= 4.5:1 at row=$yRow (y=$yFraction), got $contrast")
+        }
+    }
+
+    @Test
+    fun `player background spec handles bright yellow cover and keeps dark cover with bright logo deep`() {
+        val size = 32
+        val yellowPixels = IntArray(size * size) { opaqueColor(255, 236, 48) }
+        val yellowSpec = derivePlayerArtworkBackgroundSpec(yellowPixels, size, size)
+        assertTrue(argbRelativeLuminance(yellowSpec.baseColorArgb) <= 0.105f)
+
+        val yellowBgAtTop = compositeOverOpaque(
+            0xFF000000.toInt(),
+            yellowSpec.topScrimAlpha,
+            compositeOverOpaque(
+                0xFF000000.toInt(),
+                yellowSpec.uniformScrimAlpha,
+                compositeOverOpaque(opaqueColor(255, 236, 48), yellowSpec.coverAlpha, yellowSpec.baseColorArgb),
+            ),
+        )
+        assertTrue(
+            wcagContrastRatio(compositeOverOpaque(0xFFFFFFFF.toInt(), 0.88f, yellowBgAtTop), yellowBgAtTop) >= 4.5f,
+        )
+
+        val darkCoverPixels = IntArray(size * size) { index ->
+            val x = index % size
+            val y = index / size
+            if (x in 24..28 && y in 24..28) opaqueColor(210, 40, 40) else opaqueColor(16, 18, 22)
+        }
+        val darkBlurred = blurArgbPixelsClampToEdge(darkCoverPixels, size, size, radius = 4)
+        val darkSpec = derivePlayerArtworkBackgroundSpec(darkCoverPixels, size, size, darkBlurred, size, size)
+        assertTrue(argbRelativeLuminance(darkSpec.baseColorArgb) <= 0.04f)
+        assertTrue(darkSpec.topScrimAlpha <= 0.09f)
+        assertTrue(darkSpec.middleScrimAlpha <= 0.19f)
+    }
+
+    @Test
+    fun `player background spec keeps grayscale cover neutral without blue tint`() {
+        val size = 32
+        val grayscalePixels = IntArray(size * size) { index ->
+            val tone = 30 + ((index % size) * 5).coerceAtMost(160)
+            opaqueColor(tone, tone, tone)
+        }
+        val spec = derivePlayerArtworkBackgroundSpec(grayscalePixels, size, size)
+
+        val red = (spec.baseColorArgb ushr 16) and 0xFF
+        val green = (spec.baseColorArgb ushr 8) and 0xFF
+        val blue = spec.baseColorArgb and 0xFF
+        assertTrue(abs(blue - red) <= 4 && abs(blue - green) <= 4, "Expected neutral base color, got rgb=($red,$green,$blue)")
+    }
+}
+
+private fun interpolateVerticalScrim(spec: PlayerArtworkBackgroundSpec, yFraction: Float): Float {
+    val y = yFraction.coerceIn(0f, 1f)
+    return if (y <= 0.52f) {
+        val t = y / 0.52f
+        spec.topScrimAlpha + (spec.middleScrimAlpha - spec.topScrimAlpha) * t
+    } else {
+        val t = (y - 0.52f) / (1f - 0.52f)
+        spec.middleScrimAlpha + (spec.bottomScrimAlpha - spec.middleScrimAlpha) * t
+    }
 }
 
 private fun opaqueColor(red: Int, green: Int, blue: Int): Int {

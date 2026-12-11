@@ -93,6 +93,20 @@ suspend fun loadJvmArtworkBytes(
     remoteBytesLoader: suspend (String) -> ByteArray? = { target ->
         readRemoteSourceUrlBytes(target)
     },
+): ByteArray? = loadJvmArtworkBytesOrNull(
+    locator = locator,
+    cacheRemote = cacheRemote,
+    userHomePath = userHomePath,
+    remoteBytesLoader = remoteBytesLoader,
+) ?: loadBundledDefaultCoverBytes()
+
+internal suspend fun loadJvmArtworkBytesOrNull(
+    locator: String?,
+    cacheRemote: Boolean = true,
+    userHomePath: String? = null,
+    remoteBytesLoader: suspend (String) -> ByteArray? = { target ->
+        readRemoteSourceUrlBytes(target)
+    },
 ): ByteArray? = withContext(Dispatchers.IO) {
     runCatching {
         val normalizedLocator = normalizedArtworkCacheLocator(locator) ?: return@runCatching null
@@ -105,7 +119,11 @@ suspend fun loadJvmArtworkBytes(
                     ?: JvmAppDataDirectory.resolve("artwork-cache"))
                     .apply { mkdirs() }
                 val cachePrefix = normalizedLocator.stableArtworkCacheHash()
-                val existingCacheFile = findValidJvmArtworkCacheFile(cacheDirectory, cachePrefix)
+                val existingCacheFile = if (cacheRemote) {
+                    findValidJvmArtworkCacheFile(cacheDirectory, cachePrefix)
+                } else {
+                    null
+                }
                 if (existingCacheFile != null) {
                     Files.readAllBytes(existingCacheFile.toPath())
                 } else {
@@ -128,7 +146,7 @@ suspend fun loadJvmArtworkBytes(
 
             else -> Files.readAllBytes(Paths.get(target))
         }
-    }.getOrNull() ?: loadBundledDefaultCoverBytes()
+    }.getOrNull()
 }
 
 private fun isRemoteArtworkTarget(target: String): Boolean {

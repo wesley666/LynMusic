@@ -65,6 +65,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
+import coil3.compose.LocalPlatformContext
+import coil3.request.CachePolicy
+import coil3.request.ImageRequest
 import kotlinx.coroutines.CancellationException
 import top.iwesley.lyn.music.core.model.LyricsDocument
 import top.iwesley.lyn.music.core.model.LyricsLookupMetadata
@@ -166,16 +169,22 @@ private fun MusicRendererScreen(
         progressFocusRequester.requestFocus()
     }
 
-    val backgroundColors = rememberTvPlaybackBackgroundColors(state.artworkUri)
     val lyricsState = rememberMusicRendererLyricsState(
         state = state,
         lyricsRepository = lyricsRepository,
     )
+    val artworkVersion = remember(state.uri, state.title, state.albumTitle) {
+        listOfNotNull(
+            state.uri?.takeIf { it.isNotBlank() },
+            state.title.takeIf { it.isNotBlank() },
+            state.albumTitle?.takeIf { it.isNotBlank() },
+        ).joinToString(separator = "|").takeIf { it.isNotEmpty() }
+    }
     Box(modifier = Modifier.fillMaxSize()) {
         TvPlaybackArtworkBackground(
             artworkModel = state.artworkUri,
-            artworkMemoryCacheKey = tvPlayerArtworkMemoryCacheKey(state.artworkUri, 0L),
-            colors = backgroundColors,
+            artworkTargetVersion = artworkVersion,
+            cacheRemote = false,
             modifier = Modifier.fillMaxSize(),
         )
         Column(
@@ -193,6 +202,7 @@ private fun MusicRendererScreen(
             ) {
                 ArtworkPanel(
                     artworkUri = state.artworkUri,
+                    artworkVersion = artworkVersion,
                     modifier = Modifier
                         .weight(0.40f)
                         .fillMaxWidth()
@@ -346,16 +356,31 @@ private fun LyricsMessage(
 }
 
 @Composable
-private fun ArtworkPanel(artworkUri: String?, modifier: Modifier = Modifier) {
+private fun ArtworkPanel(
+    artworkUri: String?,
+    artworkVersion: String?,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalPlatformContext.current
+    val artworkRequest = remember(context, artworkUri, artworkVersion) {
+        artworkUri?.let { uri ->
+            val cacheIdentity = listOfNotNull(uri, artworkVersion).joinToString(separator = "|")
+            ImageRequest.Builder(context)
+                .data(uri)
+                .memoryCacheKey("tv-renderer-artwork:$cacheIdentity")
+                .diskCachePolicy(CachePolicy.DISABLED)
+                .build()
+        }
+    }
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(8.dp))
             .background(MaterialTheme.colorScheme.surfaceVariant),
         contentAlignment = Alignment.Center,
     ) {
-        if (artworkUri != null) {
+        if (artworkRequest != null) {
             AsyncImage(
-                model = artworkUri,
+                model = artworkRequest,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
