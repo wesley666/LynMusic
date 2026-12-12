@@ -127,7 +127,10 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.rotateRad
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.takeOrElse
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -3029,19 +3032,19 @@ private fun PlaybackProgress(
     val displayPositionMs = (dragPositionMs ?: snapshot.positionMs).coerceIn(0L, duration)
     val progressFraction = (displayPositionMs.toFloat() / duration.toFloat()).coerceIn(0f, 1f)
     val platform = currentPlatformDescriptor
-    val showFlowerParticles = platform.capabilities.supportsPlaybackProgressFlowerParticles
-    val particles = remember { mutableStateListOf<ProgressFlowerParticle>() }
+    val showProgressParticles = platform.capabilities.supportsPlaybackProgressFlowerParticles
+    val particles = remember { mutableStateListOf<ProgressStarParticle>() }
     var lastEmissionFraction by remember { mutableStateOf(progressFraction) }
     var lastEmissionNanos by remember { mutableStateOf(0L) }
     var animationFrameNanos by remember { mutableStateOf(0L) }
-    LaunchedEffect(showFlowerParticles) {
-        if (!showFlowerParticles) {
+    LaunchedEffect(showProgressParticles) {
+        if (!showProgressParticles) {
             particles.clear()
         }
     }
-    LaunchedEffect(progressFraction, snapshot.isPlaying, duration, showFlowerParticles) {
+    LaunchedEffect(progressFraction, snapshot.isPlaying, duration, showProgressParticles) {
         val currentFraction = progressFraction
-        if (!showFlowerParticles) {
+        if (!showProgressParticles) {
             lastEmissionFraction = currentFraction
             lastEmissionNanos = 0L
             return@LaunchedEffect
@@ -3061,7 +3064,7 @@ private fun PlaybackProgress(
         if (movedEnough && throttled) {
             val seed = (now % Int.MAX_VALUE.toLong()).toInt().absoluteValue
             repeat(3) { index ->
-                particles += buildProgressFlowerParticle(
+                particles += buildProgressStarParticle(
                     progressFraction = currentFraction,
                     seed = seed + index * 97,
                     bornAtNanos = now,
@@ -3076,7 +3079,7 @@ private fun PlaybackProgress(
         while (particles.isNotEmpty()) {
             withFrameNanos { now ->
                 animationFrameNanos = now
-                particles.removeAll { particle -> now - particle.bornAtNanos >= FLOWER_PARTICLE_LIFETIME_NANOS }
+                particles.removeAll { particle -> now - particle.bornAtNanos >= STAR_PARTICLE_LIFETIME_NANOS }
             }
         }
     }
@@ -3091,14 +3094,16 @@ private fun PlaybackProgress(
         ) {
             val thumbInsetPx = with(LocalDensity.current) { if (floating) 6.dp.toPx() else 8.dp.toPx() }
             val sliderAlignment = if (floating) Alignment.Center else Alignment.BottomCenter
-            if (showFlowerParticles) {
+            if (showProgressParticles) {
+                val starPath = remember { buildProgressStarPath() }
                 Canvas(
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(bottom = if (floating) 0.dp else 4.dp),
                 ) {
                     particles.forEach { particle ->
-                        drawProgressFlowerParticle(
+                        drawProgressStarParticle(
+                            starPath = starPath,
                             particle = particle,
                             nowNanos = animationFrameNanos,
                             thumbInsetPx = thumbInsetPx,
@@ -3246,75 +3251,74 @@ private fun transparentTrackSliderColors() = SliderDefaults.colors(
     inactiveTickColor = Color.Transparent,
 )
 
-private data class ProgressFlowerParticle(
+private data class ProgressStarParticle(
     val progressFraction: Float,
     val bornAtNanos: Long,
     val driftX: Float,
     val liftY: Float,
     val sway: Float,
-    val bloomRadius: Float,
+    val radiusPx: Float,
     val colorIndex: Int,
     val rotationOffset: Float,
 )
 
-private fun buildProgressFlowerParticle(
+private fun buildProgressStarParticle(
     progressFraction: Float,
     seed: Int,
     bornAtNanos: Long,
-): ProgressFlowerParticle {
-    val normalized = seed.absoluteValue
-    return ProgressFlowerParticle(
+): ProgressStarParticle {
+    val normalized = seed and Int.MAX_VALUE
+    return ProgressStarParticle(
         progressFraction = progressFraction,
         bornAtNanos = bornAtNanos,
         driftX = (((normalized % 24) - 12).toFloat()) * 2.1f,
         liftY = 22f + (normalized % 32).toFloat(),
         sway = 6f + (normalized % 9).toFloat(),
-        bloomRadius = 3.6f + ((normalized % 4).toFloat() * 0.8f),
-        colorIndex = normalized % FLOWER_PARTICLE_COLORS.size,
+        radiusPx = 10f + (normalized % 4) * 2f,
+        colorIndex = normalized % STAR_PARTICLE_COLORS.size,
         rotationOffset = (normalized % 360).toFloat() * (PI.toFloat() / 180f),
     )
 }
 
-private fun DrawScope.drawProgressFlowerParticle(
-    particle: ProgressFlowerParticle,
+private fun buildProgressStarPath(): Path = Path().apply {
+    moveTo(0f, -1f)
+    for (index in 1..9) {
+        val angle = index * PI.toFloat() / 5f
+        val radius = if (index % 2 == 0) 1f else 0.45f
+        lineTo(sin(angle) * radius, -cos(angle) * radius)
+    }
+    close()
+}
+
+private fun DrawScope.drawProgressStarParticle(
+    starPath: Path,
+    particle: ProgressStarParticle,
     nowNanos: Long,
     thumbInsetPx: Float,
 ) {
     if (nowNanos <= particle.bornAtNanos) return
-    val age = ((nowNanos - particle.bornAtNanos).toFloat() / FLOWER_PARTICLE_LIFETIME_NANOS.toFloat()).coerceIn(0f, 1f)
+    val age = ((nowNanos - particle.bornAtNanos).toFloat() / STAR_PARTICLE_LIFETIME_NANOS.toFloat()).coerceIn(0f, 1f)
     if (age >= 1f) return
     val easeOut = 1f - (1f - age) * (1f - age)
     val usableWidth = (size.width - thumbInsetPx * 2f).coerceAtLeast(0f)
     val baseX = thumbInsetPx + usableWidth * particle.progressFraction
     val baseY = size.height - 8.dp.toPx()
     val swayOffset = sin((age * 1.8f + particle.rotationOffset) * PI.toFloat()) * particle.sway
-    val center = Offset(
+    val particleCenter = Offset(
         x = baseX + particle.driftX * easeOut + swayOffset,
         y = baseY - particle.liftY * easeOut,
     )
-    val petalColor = FLOWER_PARTICLE_COLORS[particle.colorIndex].copy(alpha = (1f - age) * 0.92f)
-    val petalOrbit = particle.bloomRadius * 1.55f
-    val rotation = particle.rotationOffset + age * 2.4f
-    repeat(5) { index ->
-        val angle = rotation + index * ((2f * PI.toFloat()) / 5f)
-        val petalCenter = Offset(
-            x = center.x + cos(angle) * petalOrbit,
-            y = center.y + sin(angle) * petalOrbit,
-        )
-        drawCircle(
-            color = petalColor,
-            radius = particle.bloomRadius,
-            center = petalCenter,
-        )
+    val color = STAR_PARTICLE_COLORS[particle.colorIndex].copy(alpha = (1f - age) * 0.92f)
+    withTransform({
+        translate(particleCenter.x, particleCenter.y)
+        rotateRad(particle.rotationOffset + age * 2.4f, pivot = Offset.Zero)
+        scale(particle.radiusPx, particle.radiusPx, pivot = Offset.Zero)
+    }) {
+        drawPath(starPath, color)
     }
-    drawCircle(
-        color = Color(0xFFFFF2A8).copy(alpha = (1f - age) * 0.98f),
-        radius = particle.bloomRadius * 0.82f,
-        center = center,
-    )
 }
 
-private val FLOWER_PARTICLE_COLORS = listOf(
+private val STAR_PARTICLE_COLORS = listOf(
     Color(0xFFFF5D9E),
     Color(0xFFFFB341),
     Color(0xFF7DFF93),
@@ -3322,7 +3326,7 @@ private val FLOWER_PARTICLE_COLORS = listOf(
     Color(0xFFC792FF),
 )
 
-private const val FLOWER_PARTICLE_LIFETIME_NANOS = 900_000_000L
+private const val STAR_PARTICLE_LIFETIME_NANOS = 900_000_000L
 private const val PLAYER_UI_LOG_TAG = "PlayerUi"
 private const val PLAYER_INFO_VINYL_ARTWORK_DIAMETER_FRACTION = 0.7f
 private const val PLAYER_INFO_VINYL_INNER_GLOW_DIAMETER_FRACTION = 0.8f
