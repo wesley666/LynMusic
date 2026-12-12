@@ -86,9 +86,11 @@ class PlayerPresentation(
         isCastSheetVisible = false
     }
 
-    fun onPlaybackIntent(intent: PlayerIntent) {
+    fun onPlaybackIntent(intent: PlayerIntent, keepQueueOpenOnSelection: Boolean = false) {
         when (intent) {
-            is PlayerIntent.PlayQueueIndex -> if (intent.index in playback().snapshot.queue.indices) showQueue(false)
+            is PlayerIntent.PlayQueueIndex -> if (!keepQueueOpenOnSelection && intent.index in playback().snapshot.queue.indices) {
+                showQueue(false)
+            }
             is PlayerIntent.PlayTransientTracks -> if (intent.tracks.isNotEmpty()) showQueue(false)
             else -> Unit
         }

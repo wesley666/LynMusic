@@ -9,6 +9,7 @@ import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.unit.dp
 import java.io.File
 import javax.swing.SwingUtilities
 import kotlin.test.Test
@@ -53,14 +54,42 @@ class MobilePlayerCompositionTest {
                 assertEquals(width > height && minOf(width, height) >= 600, ui.hasLabel("Clean mode"))
                 ui.click("Song")
                 assertEquals(PlayerIntent.PlayQueueIndex(0), ui.intents.last())
-                assertFalse(ui.presentation.isQueueVisible)
-                ui.click("Play queue")
+                if (width <= height && width < 600) {
+                    assertTrue(ui.presentation.isQueueVisible)
+                    assertTrue(ui.hasLabel("Jump to current"))
+                } else {
+                    assertFalse(ui.presentation.isQueueVisible)
+                    ui.click("Play queue")
+                    assertFalse(ui.hasLabel("Jump to current"))
+                }
                 ui.capture("player-${width}x${height}-queue")
                 ui.click("Close")
                 assertFalse(ui.presentation.isQueueVisible)
                 ui.capture("player-${width}x${height}")
                 ui.click("Collapse player")
                 assertEquals(false, ui.presentation.isExpanded)
+            }
+        }
+    }
+
+    @Test
+    fun `portrait phone queue stays open across selections from both player entry points`() = onUiThread {
+        for (mini in listOf(false, true)) {
+            Fixture(360, 800, mini = mini).use { ui ->
+                ui.click("Play queue")
+                ui.click("Second track")
+                assertEquals(PlayerIntent.PlayQueueIndex(1), ui.intents.last())
+                assertTrue(ui.presentation.isQueueVisible)
+                ui.click("Jump to current")
+                ui.click("Song")
+                assertEquals(PlayerIntent.PlayQueueIndex(0), ui.intents.last())
+                assertTrue(ui.presentation.isQueueVisible)
+                ui.click("Sequential playback")
+                assertEquals(PlayerIntent.CycleMode, ui.intents.last())
+                assertTrue(ui.presentation.isQueueVisible)
+                ui.click("Close")
+                assertFalse(ui.presentation.isQueueVisible)
+                assertEquals(!mini, ui.presentation.isExpanded)
             }
         }
     }
@@ -98,6 +127,7 @@ class MobilePlayerCompositionTest {
     }
 
     private class Fixture(width: Int, height: Int, mini: Boolean = false) : AutoCloseable {
+        private val layoutProfile = buildLayoutProfile(width.dp, height.dp)
         val intents = mutableListOf<PlayerIntent>()
         private val platform = PlatformDescriptor(
             ANDROID_PLATFORM_NAME,
@@ -105,7 +135,10 @@ class MobilePlayerCompositionTest {
         )
         private var state by mutableStateOf(PlayerState(
             snapshot = PlaybackSnapshot(
-                queue = listOf(Track("song", "local", "Song", mediaLocator = "", relativePath = "")),
+                queue = listOf(
+                    Track("song", "local", "Song", mediaLocator = "", relativePath = ""),
+                    Track("second", "local", "Second track", mediaLocator = "", relativePath = ""),
+                ),
                 currentIndex = 0,
                 durationMs = 180_000L,
             ),
@@ -116,8 +149,9 @@ class MobilePlayerCompositionTest {
         ))
         private fun dispatch(intent: PlayerIntent) {
             intents += intent
-            presentation.onPlaybackIntent(intent)
+            presentation.onPlaybackIntent(intent, keepQueueOpenOnSelection = layoutProfile.isPhonePortrait)
             when (intent) {
+                is PlayerIntent.PlayQueueIndex -> state = state.copy(snapshot = state.snapshot.copy(currentIndex = intent.index))
                 PlayerIntent.BeginLyricsShare -> state = state.copy(
                     lyricsShareSession = PlayerTaskSession(1, "song"), isLyricsShareInitializing = true,
                 )
@@ -127,7 +161,7 @@ class MobilePlayerCompositionTest {
                 else -> Unit
             }
         }
-        val presentation = PlayerPresentation({ state }, ::dispatch).apply { expand() }
+        val presentation = PlayerPresentation({ state }, ::dispatch).apply { if (!mini) expand() }
         private var frame = 0L
         private val scene = ImageComposeScene(width, height) {
             ProvideUiResourceLanguage("en") {
@@ -160,7 +194,7 @@ class MobilePlayerCompositionTest {
                             onOpenQueue = { presentation.showQueue(true) },
                             onOpenLibraryNavigationTarget = {},
                         )
-                        QueueDrawer(state, compact = true, onPlayerIntent = ::dispatch)
+                        PlayerQueue(state, layoutProfile = layoutProfile, onPlayerIntent = ::dispatch)
                       }
                     }
                 }

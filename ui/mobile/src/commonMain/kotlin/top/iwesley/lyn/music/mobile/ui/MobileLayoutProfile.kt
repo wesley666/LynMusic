@@ -16,6 +16,7 @@ internal data class LayoutProfile(val maxWidth: Dp, val maxHeight: Dp) {
     val isExpandedLayout get() = min(maxWidth, maxHeight) >= 600.dp && isLandscape
     val isCompactLayout get() = !isExpandedLayout
     val isExpandedDevice get() = min(maxWidth, maxHeight) >= 600.dp
+    val isPhonePortrait get() = isPortrait && !isExpandedDevice
     val usesPortraitLibraryNavigation get() = isPortrait
 }
 

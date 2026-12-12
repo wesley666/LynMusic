@@ -334,16 +334,29 @@ internal fun MiniPlayerBarVisibility(
 }
 
 @Composable
-internal fun QueueDrawer(
+internal fun PlayerQueue(
     state: PlayerState,
-    compact: Boolean,
+    layoutProfile: LayoutProfile,
     onPlayerIntent: (PlayerIntent) -> Unit,
     modifier: Modifier = Modifier,
-    drawerSide: QueueDrawerSide = QueueDrawerSide.End,
 ) {
     val presentation = currentPlayerPresentation()
     val effectiveSnapshot = state.effectiveSnapshot
     if (effectiveSnapshot.currentTrack == null) return
+    if (layoutProfile.isPhonePortrait) {
+        if (presentation.isQueueVisible) {
+            PhoneQueueSheet(
+                queue = effectiveSnapshot.queue,
+                currentIndex = effectiveSnapshot.currentIndex,
+                isPlaying = effectiveSnapshot.isPlaying,
+                mode = effectiveSnapshot.mode,
+                onPlayerIntent = onPlayerIntent,
+                onDismiss = { presentation.showQueue(false) },
+            )
+        }
+        return
+    }
+    val drawerSide = QueueDrawerSide.End
     val shellColors = mainShellColors
     val listState = rememberLazyListState()
     val indexColumnWidth = rememberListIndexColumnWidth(state.snapshot.queue.size)
@@ -402,7 +415,7 @@ internal fun QueueDrawer(
             Card(
                 modifier = Modifier
                     .fillMaxHeight()
-                    .width(if (compact) 340.dp else 420.dp),
+                    .width(if (layoutProfile.isCompactLayout) 340.dp else 420.dp),
                 shape = queueDrawerShape(drawerSide),
                 colors = CardDefaults.cardColors(containerColor = shellColors.cardContainer),
                 border = BorderStroke(1.dp, shellColors.cardBorder),
@@ -1193,7 +1206,7 @@ private fun PlayerOverlay(
             val mobilePlayback = true
             val immersiveDesktopTrafficLightsInset = 0.dp
             val wide = layoutProfile.isExpandedLayout
-            val isPhonePortrait = layoutProfile.isPortrait && !layoutProfile.isExpandedDevice
+            val isPhonePortrait = layoutProfile.isPhonePortrait
             if (presentation.isLyricsStyleVisible) {
                 PlayerLyricsSettingsOverlay(state, mobile = mobilePlayback && !wide, onIntent = onPlayerIntent, backdrop = lyricsSettingsBackdrop)
             }

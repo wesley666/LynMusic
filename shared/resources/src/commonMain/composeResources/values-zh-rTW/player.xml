@@ -16,6 +16,7 @@
     <string name="player_feature_not_enabled">未開啓</string>
     <string name="player_offline_downloads_title">離線下載</string>
     <string name="player_queue_empty_hint">從曲庫或喜歡頁播放歌曲後，這裡會顯示當前隊列。</string>
+    <string name="player_queue_locate_current">定位當前</string>
     <string name="player_playing_track_badge"> · 正在播放</string>
     <string name="player_playing_status">正在播放</string>
     <string name="player_preparing_lyrics">正在準備歌詞</string>

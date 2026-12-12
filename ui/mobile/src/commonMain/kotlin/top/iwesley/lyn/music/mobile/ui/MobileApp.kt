@@ -254,20 +254,6 @@ fun MobileApp(
             component.playerStore.dispatch(PlayerIntent.CastToDevice(deviceId))
         }
 
-        val onPlayerIntent: (PlayerIntent) -> Unit = remember(component, appCoroutineScope) {
-            { intent ->
-                presentation.onPlaybackIntent(intent)
-                if (intent is PlayerIntent.CastToDevice) {
-                    if (component.castNotificationPermissionRequester.isRequestNeeded()) {
-                        pendingCastNotificationPermissionDeviceId = intent.deviceId
-                    } else {
-                        component.playerStore.dispatch(intent)
-                    }
-                } else {
-                    component.playerStore.dispatch(intent)
-                }
-            }
-        }
         val shellThemeTokens = remember(settingsState.selectedTheme, settingsState.customThemeTokens) {
             resolveAppThemeTokens(
                 themeId = settingsState.selectedTheme,
@@ -431,6 +417,19 @@ fun MobileApp(
                         maxHeight = maxHeight,
                     )
                     val compact = layoutProfile.isCompactLayout
+                    val keepQueueOpen = layoutProfile.isPhonePortrait
+                    val onPlayerIntent: (PlayerIntent) -> Unit = remember(component, presentation, keepQueueOpen) {
+                        { intent ->
+                            presentation.onPlaybackIntent(intent, keepQueueOpenOnSelection = keepQueueOpen)
+                            if (intent is PlayerIntent.CastToDevice &&
+                                component.castNotificationPermissionRequester.isRequestNeeded()
+                            ) {
+                                pendingCastNotificationPermissionDeviceId = intent.deviceId
+                            } else {
+                                component.playerStore.dispatch(intent)
+                            }
+                        }
+                    }
                     val mobilePortraitMiniPlayer = layoutProfile.isCompactLayout
                     val shellColors = mainShellColors
                     val effectivePlayerSnapshot = playerState.effectiveSnapshot
@@ -579,11 +578,10 @@ fun MobileApp(
                                 modifier = Modifier.fillMaxSize(),
                             )
                         }
-                        QueueDrawer(
+                        PlayerQueue(
                             state = playerState,
-                            compact = compact,
+                            layoutProfile = layoutProfile,
                             onPlayerIntent = onPlayerIntent,
-                            drawerSide = QueueDrawerSide.End,
                             modifier = Modifier.fillMaxSize(),
                         )
                         if (presentation.isManualLyricsSearchVisible) {
