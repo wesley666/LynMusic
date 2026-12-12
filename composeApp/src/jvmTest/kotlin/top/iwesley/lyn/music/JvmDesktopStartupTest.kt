@@ -1,12 +1,32 @@
 package top.iwesley.lyn.music
 
+import java.util.Properties
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertSame
 import top.iwesley.lyn.music.platform.JvmDataLocationProgress
 
 class JvmDesktopStartupTest {
+    @Test
+    fun `live resize defaults are renderer specific and respect explicit JVM flags`() {
+        val mac = "skiko.rendering.macos.metalSynchronousLiveResize"
+        val windows = "skiko.rendering.windows.direct3DSynchronousLiveResize"
+        for ((os, key) in listOf("Mac OS X" to mac, "Windows 11" to windows)) {
+            val properties = Properties()
+            configureDesktopLiveResize(os, properties)
+            assertEquals(setOf(key), properties.stringPropertyNames())
+            assertEquals("true", properties.getProperty(key))
+            properties.setProperty(key, "false")
+            configureDesktopLiveResize(os, properties)
+            assertEquals("false", properties.getProperty(key))
+        }
+        val linux = Properties()
+        configureDesktopLiveResize("Linux", linux)
+        assertEquals(0, linux.size)
+    }
+
     @Test
     fun `desktop startup begins in starting state`() {
         assertIs<JvmDesktopStartupState.Starting>(initialJvmDesktopStartupState())

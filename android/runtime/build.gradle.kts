@@ -11,7 +11,7 @@ android {
         targetSdk { version = release(libs.versions.android.minSdk.get().toInt()) }
     }
     namespace = "top.iwesley.lyn.music.android.runtime"
-    compileSdk = libs.versions.android.compileSdk.get().toInt()
+    compileSdk { useLynSdk(libs.versions.android.compileSdk, libs.versions.android.compileSdkMinor) }
 
     defaultConfig {
         minSdk = libs.versions.android.minSdk.get().toInt()

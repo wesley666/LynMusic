@@ -88,9 +88,9 @@ LynMusic 是一款面向个人音乐收藏场景打造的跨平台本地音乐�
 
 ## 编译
 
-使用 Gradle Wrapper 9.6.0、AGP 9.4.1、Kotlin／Compose Compiler 2.4.21、KSP 2.3.12 和 JDK 21。
-Android 使用新 DSL、内置 Kotlin及 Android-KMP 库插件；手机／平板应用入口为 `androidApp`。
-SDK 配置仍为 compileSdk 37、targetSdk 36、minSdk 23。
+使用 Gradle Wrapper 9.6.0、AGP 9.4.1、Kotlin／Compose Compiler 2.5.0、KSP 2.3.12 和 JDK 21。
+请将 `JAVA_HOME` 指向 JDK 21，并安装 Android SDK Platform 37.1。
+Android 使用 compileSdk 37.1、targetSdk 36、minSdk 24，最低支持 Android 7.0。
 
 完整单元测试运行 `./gradlew fullTest`（Windows 使用 `.\gradlew.bat fullTest`）。
 该任务覆盖 JVM、Android-KMP host 和普通 Android Debug／Release 测试，并检查用例数量与跳过情况；
@@ -122,15 +122,15 @@ SDK 配置仍为 compileSdk 37、targetSdk 36、minSdk 23。
   .\gradlew.bat :composeApp:run
   ```
 
-**打包当前系统的独立安装包**（比如在 Mac 上运行就会打出 Mac 的包）：
+**打包当前系统的 Release 安装包**
 
+```shell
+./gradlew :composeApp:packageReleaseDistributionForCurrentOS
 ```
-./gradlew :composeApp:packageDistributionForCurrentOS
-```
 
-*或者简写为*：`./gradlew :composeApp:package`
-
-*产物路径*：`composeApp/build/compose/binaries/main/`
+产物位于 `composeApp/build/compose/binaries/main-release/`。
+默认使用 JDK 21 预生成 AppCDS 归档。无显示器的 Linux 环境请在命令前加 `xvfb-run -a`。
+如需关闭预热和归档生成，在打包命令后加 `-Plyn.desktop.appCds=false`。
 
 ## 许可证
 

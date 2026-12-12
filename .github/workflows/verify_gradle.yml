@@ -16,6 +16,9 @@ jobs:
           java-version: '21'
           distribution: 'zulu'
       - uses: gradle/actions/setup-gradle@v6
+      - name: Install Android SDK Platform 37.1
+        run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.1"'
+
       - name: Configure Gradle memory for CI
         shell: bash
         run: |

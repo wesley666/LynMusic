@@ -21,6 +21,9 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v6
 
+      - name: Install Android SDK Platform 37.1
+        run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.1"'
+
       - name: Configure Gradle memory for CI
         shell: bash
         run: |
@@ -53,6 +56,9 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v6
 
+      - name: Install Android SDK Platform 37.1
+        run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.1"'
+
       - name: Configure Gradle memory for CI
         shell: bash
         run: |
@@ -84,6 +90,9 @@ jobs:
           distribution: 'zulu'
 
       - uses: gradle/actions/setup-gradle@v6
+
+      - name: Install Android SDK Platform 37.1
+        run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.1"'
 
       - name: Configure Gradle memory for CI
         shell: bash
@@ -135,17 +144,26 @@ jobs:
 
       - name: Clean & Build Desktop App (Windows)
         if: runner.os == 'Windows'
-        run: .\gradlew.bat clean :composeApp:packageDistributionForCurrentOS
+        run: .\gradlew.bat clean :composeApp:packageReleaseDistributionForCurrentOS
 
-      - name: Clean & Build Desktop App (Linux/macOS)
-        if: runner.os != 'Windows'
-        run: ./gradlew clean :composeApp:packageDistributionForCurrentOS
+      - name: Clean & Build Desktop App (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          if ! command -v xvfb-run || ! command -v xauth; then
+            sudo apt-get update
+            sudo apt-get install -y xvfb xauth
+          fi
+          xvfb-run -a ./gradlew clean :composeApp:packageReleaseDistributionForCurrentOS
+
+      - name: Clean & Build Desktop App (macOS)
+        if: runner.os == 'macOS'
+        run: ./gradlew clean :composeApp:packageReleaseDistributionForCurrentOS
 
       - name: Rename macOS artifacts with architecture
         if: runner.os == 'macOS'
         shell: bash
         run: |
-          find composeApp/build/compose/binaries -type f \( -name "*.dmg" -o -name "*.pkg" \) | while read -r file; do
+          find composeApp/build/compose/binaries/main-release -type f \( -name "*.dmg" -o -name "*.pkg" \) | while read -r file; do
             dir="$(dirname "$file")"
             base="$(basename "$file")"
             ext="${base##*.}"
@@ -157,7 +175,11 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: Desktop-App-${{ matrix.artifact }}
-          path: composeApp/build/compose/binaries/**
+          path: |
+            composeApp/build/compose/binaries/main-release/dmg/*.dmg
+            composeApp/build/compose/binaries/main-release/pkg/*.pkg
+            composeApp/build/compose/binaries/main-release/msi/*.msi
+            composeApp/build/compose/binaries/main-release/deb/*.deb
           if-no-files-found: error
 
   release:

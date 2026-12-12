@@ -19,7 +19,7 @@ import top.iwesley.lyn.music.data.db.OfflineDownloadEntity
 import top.iwesley.lyn.music.resources.*
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35], application = Application::class)
+@Config(sdk = [24, 35], application = Application::class)
 class AndroidOfflinePlaybackResolutionTest {
     @Before
     @OptIn(ExperimentalResourceApi::class)

@@ -231,7 +231,8 @@ class PlayerLyricsFillPaneTest {
             return scene.semanticsOwners.flatMap { walk(it.rootSemanticsNode) }
         }
         fun text(node: SemanticsNode) = node.config.getOrNull(SemanticsProperties.Text)?.singleOrNull()?.text
-        fun lyricNodes() = nodes().filter { text(it)?.startsWith("Lyrics line ") == true }
+        // Compose 1.13 can expose prefetched rows before they have a text layout.
+        fun lyricNodes() = nodes().filter { it.layoutInfo.isPlaced && text(it)?.startsWith("Lyrics line ") == true }
         fun assertPlaybackLineCentered() {
             val index = state.highlightedLineIndex
             val original = nodes().single { text(it) == "Lyrics line $index" }.boundsInRoot
@@ -245,6 +246,7 @@ class PlayerLyricsFillPaneTest {
         }
         fun assertBrowsingHighlight() {
             val highlighted = lyricNodes().single { layout(it).layoutInput.style.fontWeight == FontWeight.Bold }
+            assertFalse(highlighted.boundsInRoot.isEmpty)
             assertEquals(Color.Green, layout(highlighted).layoutInput.style.color)
         }
         fun layout(label: String) = layout(nodes().single { text(it) == label })

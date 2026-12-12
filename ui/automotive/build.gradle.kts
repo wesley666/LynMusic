@@ -13,7 +13,7 @@ kotlin {
 
     android {
         namespace = "top.iwesley.lyn.music.ui.automotive"
-        compileSdk = libs.versions.android.compileSdk.get().toInt()
+        compileSdk { useLynSdk(libs.versions.android.compileSdk, libs.versions.android.compileSdkMinor) }
         minSdk = libs.versions.android.minSdk.get().toInt()
         androidResources.enable = true
         compilerOptions {
@@ -60,6 +60,7 @@ kotlin {
         androidMain.dependencies {
             implementation(libs.androidx.activity.compose)
         }
+        getByName("androidHostTest").kotlin.srcDir(rootProject.file("tools/test-fixtures/src/androidUiHostTest/kotlin"))
         getByName("androidHostTest").dependencies {
             implementation(libs.kotlin.testJunit)
             implementation(libs.robolectric)

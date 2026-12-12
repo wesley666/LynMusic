@@ -6,9 +6,10 @@
 
 - 共享文案维护在 `shared/resources/src/commonMain/composeResources/values`、`values-zh`、`values-zh-rTW`，按功能分文件。
 - 独立 `:shared:resources` 提供官方 `Res.string`、`Res.plurals` 和资源资产，包名为 `top.iwesley.lyn.music.resources`；引用资源的模块显式依赖它。图片也统一保存在 `shared:resources`。本地化检查覆盖四个 `ui:*` 模块和 TV 页面。
-- Android 共享文案由官方任务打包为资源资产，不另生成 Android XML。原生控件在生命周期协程中调用官方资源读取 API，Compose 页面使用官方 composable 读取 API。
+- Android 共享文案由官方任务打包为资源资产，不另生成 Android XML。原生控件在生命周期协程中读取资源。Compose 页面通过 `UiText.resourceText()` 获取当前资源环境，按文案和环境记住结果。两端都用 Compose Resources 的 `getString` 和 `getPluralString` 解析嵌套文案。
 - 原生 macOS 小播放器使用三套 `Localizable.strings`；SwiftUI 通过指定 Bundle 解析文案，Kotlin 桥接复用系统语言匹配规则。
-- `ProvideUiLanguage` 订阅现有语言版本流；仅 `UiResourceEnvironment.kt` 隔离 Compose 1.11.1 的内部资源环境接口，保留主题与密度，只替换语言和地区。切换不修改进程 Locale，不使用 `key(language)`，不重建业务组件或页面树。升级资源库时需专项验证该文件。
+- `ProvideUiLanguage` 订阅现有语言版本流。`UiResourceEnvironment.kt` 集中处理 Compose 1.13.0 的内部资源环境接口，保留主题与密度，只替换语言和地区。切换不修改进程 Locale，不使用 `key(language)`，不重建业务组件或页面树。
+- Compose Resources 1.13.0 在滑动中首次读取未缓存的文案时，可能阻塞处理资源加载的界面线程。`UiTextRendering.kt` 使用 `runBlocking` 处理同一线程中排队的协程。升级时需回归手机文件夹进出和车机横竖屏滑动切换目录，并检查三种语言的单复数与嵌套参数。
 
 新增文案时，使用可读的小写英文和下划线键名，同时补齐三种语言。键名描述功能、对象和用途，例如 `common_close`、`cast_proxy_port_unavailable`；禁止哈希、随机串、无意义编号和机械截取整句文案。不同用途通过业务含义区分，不靠摘要消除重名。资源检查脚本会检查疑似摘要的键名分段，并排除 `decade`、`facade` 等已知正常英文词；这属于启发式检查，可读性仍须人工审查。正常英文词的排除规则维护在 `tools/ui_resource_keys.py`，不得用随机字母串扩大排除范围。本次 1,054 项重命名的一对一记录见 [键名对照表](ui-string-key-renames.tsv)，旧键只作为审计记录保留，不提供运行时别名。
 

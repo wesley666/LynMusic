@@ -1,5 +1,7 @@
 import com.android.build.api.dsl.ApplicationExtension
+import com.android.build.api.dsl.CompileSdkSpec
 import org.gradle.api.Project
+import org.gradle.api.provider.Provider
 import java.util.Properties
 
 private const val ANDROID_SIGNING_STORE_FILE = "ANDROID_SIGNING_STORE_FILE"
@@ -36,7 +38,14 @@ fun Project.isAndroidLintOnAssembleEnabled(): Boolean {
         ?: true
 }
 
-// Inline into the application script: buildSrc must not load AGP's plugin implementation.
+// Inline into the module scripts so buildSrc doesn't need AGP at runtime.
+@Suppress("NOTHING_TO_INLINE")
+inline fun CompileSdkSpec.useLynSdk(major: Provider<String>, minor: Provider<String>) {
+    version = release(major.get().toInt()) {
+        minorApiLevel = minor.get().toInt()
+    }
+}
+
 @Suppress("NOTHING_TO_INLINE")
 inline fun ApplicationExtension.configureLynReleaseSigning(project: Project) {
     val signingConfig = project.readAndroidReleaseSigningConfig() ?: return

@@ -14,6 +14,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.SliderState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -40,6 +41,14 @@ fun AppDisplayScaleSlider(
 ) {
     val sliderState = remember { AppDisplayScaleSliderState(preset) }
     LaunchedEffect(preset) { sliderState.synchronize(preset) }
+    val materialState = remember {
+        SliderState(
+            value = sliderState.previewPosition,
+            steps = AppDisplayScalePreset.entries.size - 2,
+            trackRange = 0f..AppDisplayScalePreset.entries.lastIndex.toFloat(),
+        )
+    }
+    materialState.value = sliderState.previewPosition
     val previewPreset = sliderState.previewPreset
     val valueText = uiString(
         Res.string.display_scale_value,
@@ -64,11 +73,9 @@ fun AppDisplayScaleSlider(
             fontWeight = FontWeight.SemiBold,
         )
         Slider(
-            value = sliderState.previewPosition,
+            state = materialState,
             onValueChange = sliderState::preview,
             onValueChangeFinished = { sliderState.finishSelection()?.let(onSelect) },
-            valueRange = 0f..AppDisplayScalePreset.entries.lastIndex.toFloat(),
-            steps = AppDisplayScalePreset.entries.size - 2,
             colors = sliderColors,
             thumb = {
                 Box(

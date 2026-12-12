@@ -12,7 +12,7 @@ plugins {
 
 android {
     namespace = "top.iwesley.lyn.music.automotive"
-    compileSdk = libs.versions.android.compileSdk.get().toInt()
+    compileSdk { useLynSdk(libs.versions.android.compileSdk, libs.versions.android.compileSdkMinor) }
     ndkVersion = libs.versions.android.ndk.get()
 
     defaultConfig {

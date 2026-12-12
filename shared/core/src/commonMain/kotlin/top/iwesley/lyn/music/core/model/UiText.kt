@@ -85,7 +85,7 @@ val AppLanguage.resourceLanguageTag: String get() = when (this) {
 suspend fun resolveUiText(text: UiText, language: AppLanguage): String =
     resolveUiTextInEnvironment(text, uiResourceEnvironment(language.resourceLanguageTag))
 
-private suspend fun resolveUiTextInEnvironment(text: UiText, environment: ResourceEnvironment): String = when (text) {
+internal suspend fun resolveUiTextInEnvironment(text: UiText, environment: ResourceEnvironment): String = when (text) {
     is UiText.Raw -> text.value
     is UiText.Joined -> {
         val separator = text.separatorText?.let { resolveUiTextInEnvironment(it, environment) } ?: text.separator

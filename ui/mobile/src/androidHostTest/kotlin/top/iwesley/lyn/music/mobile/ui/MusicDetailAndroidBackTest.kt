@@ -33,8 +33,9 @@ import org.robolectric.annotation.LooperMode
 import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
 import org.robolectric.annotation.ClassName
-import org.robolectric.shadows.ShadowWindowManagerGlobal
-import org.robolectric.util.ReflectionHelpers
+import org.robolectric.shadows.ShadowApplication
+import top.iwesley.lyn.music.testing.startPredictiveBackGesture
+import top.iwesley.lyn.music.testing.topBackCallback
 import top.iwesley.lyn.music.feature.details.AlbumDetailData
 import top.iwesley.lyn.music.feature.details.MusicDetailQueries
 import top.iwesley.lyn.music.resources.ProvideUiResourceLanguage
@@ -84,12 +85,12 @@ class MusicDetailAndroidBackTest {
             ui.frames()
             for (expectedParent in listOf("Parent", "", null)) {
                 val original = ui.navigation.top
-                val cancelled = assertNotNull(ShadowWindowManagerGlobal.startPredictiveBackGesture(edge))
+                val cancelled = assertNotNull(ui.activity.startPredictiveBackGesture(edge))
                 cancelled.moveBy(if (edge == BackEvent.EDGE_LEFT) 160f else -160f, 0f)
                 cancelled.cancel()
                 ui.frames()
                 assertEquals(original, ui.navigation.top)
-                assertNotNull(ShadowWindowManagerGlobal.startPredictiveBackGesture(edge)).close()
+                assertNotNull(ui.activity.startPredictiveBackGesture(edge)).close()
                 ui.frames()
                 assertEquals(expectedParent, ui.navigation.top.folderPath)
                 assertFalse(ui.activity.isFinishing)
@@ -104,12 +105,12 @@ class MusicDetailAndroidBackTest {
                 null, top.iwesley.lyn.music.feature.library.LibrarySourceFilter.ALL)
             ui.frames()
             val original = ui.navigation.top
-            val cancelled = assertNotNull(ShadowWindowManagerGlobal.startPredictiveBackGesture(edge))
+            val cancelled = assertNotNull(ui.activity.startPredictiveBackGesture(edge))
             cancelled.moveBy(if (edge == BackEvent.EDGE_LEFT) 160f else -160f, 0f)
             cancelled.cancel()
             ui.frames()
             assertEquals(original, ui.navigation.top)
-            val completed = assertNotNull(ShadowWindowManagerGlobal.startPredictiveBackGesture(edge))
+            val completed = assertNotNull(ui.activity.startPredictiveBackGesture(edge))
             completed.close()
             ui.frames()
             assertFalse(ui.navigation.hasDetails)
@@ -121,7 +122,7 @@ class MusicDetailAndroidBackTest {
         Fixture().use { ui ->
             ui.navigation.open(LibraryNavigationTarget.Album("album"))
             ui.frames()
-            val gesture = assertNotNull(ShadowWindowManagerGlobal.startPredictiveBackGesture(BackEvent.EDGE_RIGHT))
+            val gesture = assertNotNull(ui.activity.startPredictiveBackGesture(BackEvent.EDGE_RIGHT))
             gesture.moveBy(-200f, 0f)
             ui.frames(2)
             assertTrue(ui.navigation.hasDetails)
@@ -138,7 +139,7 @@ class MusicDetailAndroidBackTest {
             ui.navigation.open(LibraryNavigationTarget.Album("album"))
             ui.frames()
             val callback = ui.animationCallback()
-            val gesture = assertNotNull(ShadowWindowManagerGlobal.startPredictiveBackGesture(BackEvent.EDGE_RIGHT))
+            val gesture = assertNotNull(ui.activity.startPredictiveBackGesture(BackEvent.EDGE_RIGHT))
             gesture.moveBy(-200f, 0f)
             gesture.close()
             ui.frames()
@@ -163,13 +164,13 @@ class MusicDetailAndroidBackTest {
             ui.navigation.open(LibraryNavigationTarget.Album("album"))
             ui.frames()
             val original = ui.navigation.top
-            val cancelled = assertNotNull(ShadowWindowManagerGlobal.startPredictiveBackGesture(edge))
+            val cancelled = assertNotNull(ui.activity.startPredictiveBackGesture(edge))
             cancelled.moveBy(if (edge == BackEvent.EDGE_LEFT) 160f else -160f, 0f)
             ui.frames(2)
             cancelled.cancel()
             ui.frames()
             assertEquals(original, ui.navigation.top)
-            val completed = assertNotNull(ShadowWindowManagerGlobal.startPredictiveBackGesture(edge))
+            val completed = assertNotNull(ui.activity.startPredictiveBackGesture(edge))
             completed.close()
             ui.frames()
             assertFalse(ui.navigation.hasDetails)
@@ -189,14 +190,14 @@ class MusicDetailAndroidBackTest {
             ui.frames()
             compose.onNodeWithTag("artist-tab-Albums").assertIsSelected()
             assertEquals(ArtistDetailTab.Albums, ui.navigation.entry(route).selectedArtistTab)
-            val cancelled = assertNotNull(ShadowWindowManagerGlobal.startPredictiveBackGesture(edge))
+            val cancelled = assertNotNull(ui.activity.startPredictiveBackGesture(edge))
             cancelled.moveBy(if (edge == BackEvent.EDGE_LEFT) 160f else -160f, 0f)
             ui.frames(2)
             cancelled.cancel()
             ui.frames()
             assertEquals(route, ui.navigation.top)
             compose.onNodeWithTag("artist-tab-Albums").assertIsSelected()
-            assertNotNull(ShadowWindowManagerGlobal.startPredictiveBackGesture(edge)).close()
+            assertNotNull(ui.activity.startPredictiveBackGesture(edge)).close()
             ui.frames()
             assertFalse(ui.navigation.hasDetails)
             assertFalse(ui.activity.isFinishing)
@@ -210,13 +211,13 @@ class MusicDetailAndroidBackTest {
             ui.navigation.open(LibraryNavigationTarget.Artist("artist"))
             ui.frames()
             val oldCallback = ui.animationCallback()
-            assertNotNull(ShadowWindowManagerGlobal.startPredictiveBackGesture(BackEvent.EDGE_LEFT)).close()
+            assertNotNull(ui.activity.startPredictiveBackGesture(BackEvent.EDGE_LEFT)).close()
             ui.frames()
             assertEquals("album", ui.navigation.top.kind)
             oldCallback.onBackInvoked()
             ui.frames()
             assertEquals("album", ui.navigation.top.kind)
-            assertNotNull(ShadowWindowManagerGlobal.startPredictiveBackGesture(BackEvent.EDGE_RIGHT)).close()
+            assertNotNull(ui.activity.startPredictiveBackGesture(BackEvent.EDGE_RIGHT)).close()
             ui.frames()
             assertFalse(ui.navigation.hasDetails)
             assertFalse(ui.activity.isFinishing)
@@ -229,7 +230,7 @@ class MusicDetailAndroidBackTest {
             ui.navigation.open(LibraryNavigationTarget.Album("old"))
             ui.frames()
             val callback = ui.animationCallback()
-            val gesture = assertNotNull(ShadowWindowManagerGlobal.startPredictiveBackGesture(BackEvent.EDGE_LEFT))
+            val gesture = assertNotNull(ui.activity.startPredictiveBackGesture(BackEvent.EDGE_LEFT))
             gesture.moveBy(160f, 0f)
             ui.frames(2)
             ui.navigation.clear()
@@ -272,12 +273,12 @@ class MusicDetailAndroidBackTest {
                 override fun handleOnBackPressed() { dismissals++; isEnabled = false }
             }
             ui.activity.onBackPressedDispatcher.addCallback(overlay)
-            assertNotNull(ShadowWindowManagerGlobal.startPredictiveBackGesture(BackEvent.EDGE_LEFT)).close()
+            assertNotNull(ui.activity.startPredictiveBackGesture(BackEvent.EDGE_LEFT)).close()
             ui.frames()
             assertEquals(1, dismissals)
             assertEquals(route, ui.navigation.top)
             overlay.remove()
-            assertNotNull(ShadowWindowManagerGlobal.startPredictiveBackGesture(BackEvent.EDGE_LEFT)).close()
+            assertNotNull(ui.activity.startPredictiveBackGesture(BackEvent.EDGE_LEFT)).close()
             ui.frames()
             assertFalse(ui.navigation.hasDetails)
             assertFalse(ui.activity.isFinishing)
@@ -289,7 +290,7 @@ class MusicDetailAndroidBackTest {
             ui.navigation.openMusicTags("track", "local")
             ui.frames()
             val route = ui.navigation.top
-            assertNotNull(ShadowWindowManagerGlobal.startPredictiveBackGesture(BackEvent.EDGE_LEFT)).close()
+            assertNotNull(ui.activity.startPredictiveBackGesture(BackEvent.EDGE_LEFT)).close()
             ui.frames()
             assertEquals(1, ui.tagBackRequests)
             assertEquals(route, ui.navigation.top)
@@ -316,9 +317,7 @@ class MusicDetailAndroidBackTest {
         init {
             RecordingActivityClient.backRequests = 0
             org.jetbrains.compose.resources.setResourceReaderAndroidContext(RuntimeEnvironment.getApplication())
-            val shadow = Class.forName("org.robolectric.shadows.ShadowWindowOnBackInvokedDispatcher")
-            ReflectionHelpers.callStaticMethod<Any>(shadow, "setEnablePredictiveBack", ReflectionHelpers.ClassParameter.from(Boolean::class.javaPrimitiveType!!, true))
-            ReflectionHelpers.callInstanceMethod<Any>(RuntimeEnvironment.getApplication().applicationInfo, "setEnableOnBackInvokedCallback", ReflectionHelpers.ClassParameter.from(Boolean::class.javaPrimitiveType!!, true))
+            ShadowApplication.setEnableOnBackInvokedCallback(true)
             controller.setup().visible().windowFocusChanged(true)
             setContent()
             frames()
@@ -364,17 +363,9 @@ class MusicDetailAndroidBackTest {
             compose.waitForIdle()
         }
 
-        fun topCallback(): OnBackInvokedCallback = ReflectionHelpers.callInstanceMethod(
-            activity.window.decorView.findOnBackInvokedDispatcher(), "getTopCallback",
-        )
+        fun topCallback(): OnBackInvokedCallback = activity.topBackCallback()
 
-        fun animationCallback(): OnBackAnimationCallback {
-            val session = ReflectionHelpers.getStaticField<Any>(ShadowWindowManagerGlobal::class.java, "windowSessionDelegate")
-            val info = ReflectionHelpers.getField<Any>(session, "onBackInvokedCallbackInfo")
-            val binder = ReflectionHelpers.callInstanceMethod<Any>(info, "getCallback")
-            val callback = ReflectionHelpers.getField<java.lang.ref.WeakReference<OnBackInvokedCallback>>(binder, "mCallback").get()
-            return callback as OnBackAnimationCallback
-        }
+        fun animationCallback(): OnBackAnimationCallback = topCallback() as OnBackAnimationCallback
 
         override fun close() { controller.pause().stop().destroy() }
     }

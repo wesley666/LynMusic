@@ -21,18 +21,18 @@ jobs:
       - uses: gradle/actions/setup-gradle@v6
 
       - name: Clean & Build Desktop App (macOS)
-        run: ./gradlew clean :composeApp:packageDistributionForCurrentOS
+        run: ./gradlew clean :composeApp:packageReleaseDistributionForCurrentOS
 
       - name: Upload DMG
         uses: actions/upload-artifact@v4
         with:
           name: Desktop-App-macOS-dmg
-          path: composeApp/build/compose/binaries/main/dmg/*.dmg
+          path: composeApp/build/compose/binaries/main-release/dmg/*.dmg
           if-no-files-found: error
 
       - name: Upload PKG
         uses: actions/upload-artifact@v4
         with:
           name: Desktop-App-macOS-pkg
-          path: composeApp/build/compose/binaries/main/pkg/*.pkg
+          path: composeApp/build/compose/binaries/main-release/pkg/*.pkg
           if-no-files-found: error

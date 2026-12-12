@@ -1,4 +1,5 @@
 import org.gradle.api.tasks.Copy
+import org.jetbrains.compose.desktop.application.dsl.AotMode
 import org.jetbrains.compose.desktop.application.dsl.TargetFormat
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
@@ -9,6 +10,9 @@ val desktopConsoleEnabled: Boolean? = providers.gradleProperty("desktopConsole")
     .map(String::toBoolean)
     .orElse(false)
     .get()
+val desktopAppCds = providers.gradleProperty("lyn.desktop.appCds")
+    .map(String::toBooleanStrict)
+    .orElse(true)
 val isMacOsHost = System.getProperty("os.name").contains("mac", ignoreCase = true)
 val jvmMacOsNowPlayingBridgeOutput = layout.buildDirectory.dir("generated/jvmMacOsNowPlayingBridge")
 val jvmMacOsNowPlayingBridgeModuleCache = layout.buildDirectory.dir("tmp/jvmMacOsNowPlayingBridgeModuleCache")
@@ -28,7 +32,7 @@ kotlin {
 
     android {
         namespace = "top.iwesley.lyn.music.composeapp"
-        compileSdk = libs.versions.android.compileSdk.get().toInt()
+        compileSdk { useLynSdk(libs.versions.android.compileSdk, libs.versions.android.compileSdkMinor) }
         minSdk = libs.versions.android.minSdk.get().toInt()
         androidResources.enable = true
         compilerOptions {
@@ -149,6 +153,14 @@ tasks.named<Copy>("jvmProcessResources") {
 compose.desktop {
     application {
         mainClass = "top.iwesley.lyn.music.MainKt"
+
+        buildTypes.release {
+            proguard.isEnabled.set(false)
+            aot {
+                mode = if (desktopAppCds.get()) AotMode.AppCdsPrebuild else AotMode.None
+                exitAppOnAotFailure = false
+            }
+        }
 
         nativeDistributions {
             targetFormats(TargetFormat.Dmg, TargetFormat.Pkg, TargetFormat.Msi, TargetFormat.Deb)

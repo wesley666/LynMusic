@@ -853,7 +853,8 @@ internal fun AutomotiveSideNavigation(
                                 .testTag("automotive-navigation-${tab.name}"),
                             colors = WideNavigationRailItemDefaults.colors(
                                 selectedIconColor = primary,
-                                selectedTextColor = primary,
+                                selectedTextColorTopIconPosition = primary,
+                                selectedTextColorStartIconPosition = primary,
                                 selectedIndicatorColor = Color.Transparent,
                                 unselectedIconColor = inactiveContent,
                                 unselectedTextColor = inactiveContent,

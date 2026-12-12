@@ -44,9 +44,15 @@ import top.iwesley.lyn.music.platform.isJvmWindowsOs
 
 @OptIn(ExperimentalComposeUiApi::class)
 suspend fun main() {
+    val osName = System.getProperty("os.name").orEmpty()
+    configureDesktopLiveResize(osName, System.getProperties())
+    // Training must not read user preferences or acquire the running app's lock.
+    if (java.lang.Boolean.getBoolean("compose.aot.training-run")) {
+        runAppCdsTraining()
+        return
+    }
     initializeJvmAppLanguage()
     installJvmUncaughtExceptionHandler()
-    val osName = System.getProperty("os.name").orEmpty()
     val instanceLock = if (isJvmWindowsOs(osName)) {
         runCatching { JvmAppInstanceLock.tryAcquire() }.getOrElse { error ->
             showDesktopStartupMessage(uiText(Res.string.startup_failed_with_details, error.message ?: error))

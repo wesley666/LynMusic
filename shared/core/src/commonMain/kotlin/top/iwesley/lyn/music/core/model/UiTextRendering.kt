@@ -2,10 +2,11 @@ package top.iwesley.lyn.music.core.model
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.remember
+import kotlinx.coroutines.runBlocking
 import org.jetbrains.compose.resources.PluralStringResource
 import org.jetbrains.compose.resources.StringResource
-import org.jetbrains.compose.resources.pluralStringResource
-import org.jetbrains.compose.resources.stringResource
+import org.jetbrains.compose.resources.rememberResourceEnvironment
 import top.iwesley.lyn.music.resources.ProvideUiResourceLanguage
 
 @Composable
@@ -15,19 +16,16 @@ fun ProvideUiLanguage(content: @Composable () -> Unit) {
 }
 
 @Composable
-fun UiText.resourceText(): String = when (this) {
-    is UiText.Raw -> value
-    is UiText.Joined -> {
-        val separatorValue = separatorText?.resourceText() ?: separator
-        items.map { it.resourceText() }.joinToString(separatorValue)
+fun UiText.resourceText(): String {
+    if (this is UiText.Raw) return value
+    val environment = rememberResourceEnvironment()
+    return remember(this, environment) {
+        // Compose Resources 1.13 can park the UI thread on a cold cache miss
+        // during a drag. runBlocking drains the unconfined resource work queued
+        // on this thread while resolving the text in the current UI language.
+        runBlocking { resolveUiTextInEnvironment(this@resourceText, environment) }
     }
-    is UiText.StringRef -> stringResource(resource, *displayArguments(arguments))
-    is UiText.PluralRef -> pluralStringResource(resource, quantity, *displayArguments(arguments))
 }
-
-@Composable
-private fun displayArguments(arguments: List<Any?>): Array<Any> =
-    arguments.map { if (it is UiText) it.resourceText() else it ?: "" }.toTypedArray()
 
 @Composable
 fun uiString(resource: StringResource, vararg arguments: Any?): String = uiText(resource, *arguments).resourceText()

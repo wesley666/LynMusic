@@ -11,7 +11,7 @@ kotlin {
     jvmToolchain(21)
     android {
         namespace = "top.iwesley.lyn.music.ui.common"
-        compileSdk = libs.versions.android.compileSdk.get().toInt()
+        compileSdk { useLynSdk(libs.versions.android.compileSdk, libs.versions.android.compileSdkMinor) }
         minSdk = libs.versions.android.minSdk.get().toInt()
         androidResources.enable = true
         compilerOptions {

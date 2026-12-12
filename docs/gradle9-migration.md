@@ -1,12 +1,13 @@
 # Gradle 9 构建与测试
 
-项目使用 Gradle 9.6.0、AGP 9.4.1、Kotlin／Compose Compiler 2.4.21、KSP 2.3.12 和 JDK 21。
-Compose Multiplatform 1.11.1、Hot Reload 1.1.1、Room 2.8.4、SQLite 2.6.2、Robolectric 4.16.1 保持原版本。
-Android 的 compileSdk／targetSdk／minSdk 为 37／36／23，NDK 为 28.2.13676358。
-本地使用 Gradle 默认 worker 上限，通常按 CPU 处理器数量确定；CI 保留独立的双 worker 配置。
+项目使用 Gradle 9.6.0、AGP 9.4.1、Kotlin／Compose Compiler 2.5.0、KSP 2.3.12 和 JDK 21。
+请将 `JAVA_HOME` 指向 JDK 21，确保 Gradle 和 Android 单元测试使用一致的 Java 版本。
+Compose Multiplatform 与 Material 3 均为 1.13.0，Hot Reload 为 1.3.0，Navigation 3 UI 为 1.2.0。
+其他依赖包括 Coil 3.7.0、Ktor 3.6.2、kotlinx.serialization 1.13.0、Room 2.8.5、SQLite 2.7.1 和 Robolectric 4.18.1。
 
-本次迁移核对时，Kotlin [官方完整支持矩阵](https://kotlinlang.org/docs/gradle-configure-project.html)最高列到 AGP 9.3.1；
-本项目保留 AGP 9.4.1，需以全量测试、各端构建和设备验收验证该组合，不能仅以同步成功验收。
+全部 16 个 Android 模块使用 compileSdk 37.1 和 minSdk 24（Android 7.0），三个应用保留 targetSdk 36。
+SDK 主次版本由 `gradle/libs.versions.toml` 统一配置。使用 SDK Manager 或 `sdkmanager "platforms;android-37.1"` 安装平台，NDK 版本为 28.2.13676358。
+本地使用 Gradle 默认 worker 上限，Android 构建与全量测试 CI 使用两个 worker。
 
 ## 模块入口
 
@@ -26,12 +27,29 @@ TV 与车机继续复用手机入口的 Android 图标、备份和歌词分享�
 ./gradlew :tvApp:assembleDebug :tvApp:assembleRelease
 ./gradlew :automotiveApp:assembleDebug :automotiveApp:assembleRelease
 ./gradlew :composeApp:run
-./gradlew :composeApp:packageDistributionForCurrentOS
+./gradlew :composeApp:packageReleaseDistributionForCurrentOS
 ```
 
-Windows 使用 `gradlew.bat`。Android APK 位于各应用模块的 `build/outputs/apk/`；
-PC 包仍位于 `composeApp/build/compose/binaries/`。
+Windows 使用 `gradlew.bat`。Android APK 位于各应用模块的 `build/outputs/apk/`。
+桌面安装包位于 `composeApp/build/compose/binaries/main-release/` 下的 `dmg`、`pkg`、`msi` 或 `deb` 目录。
 手机入口的旧 `composeApp:assembleDebug`／`assembleRelease` 命令已移除。
+
+### 桌面端启动与打包
+
+Release 打包关闭 ProGuard，默认启用 JDK 21 的 `AppCdsPrebuild`。打包时，Compose 插件通过
+`-Dcompose.aot.training-run=true` 启动独立预热流程。预热只绘制启动页，首帧绘制后退出，最长等待 30 秒。
+该流程跳过应用偏好读取、单实例锁、曲库数据库和播放器初始化。运行时若无法加载归档，JVM 可以按常规方式启动。
+
+```shell
+# 无显示器的 Linux 构建机需安装 Xvfb 和 xauth
+xvfb-run -a ./gradlew :composeApp:packageReleaseDistributionForCurrentOS
+# 关闭 AppCDS，仍使用相同的 Release 打包配置
+./gradlew :composeApp:packageReleaseDistributionForCurrentOS -Plyn.desktop.appCds=false
+```
+
+macOS Metal 和 Windows Direct3D 默认启用同步窗口缩放。需要排查渲染问题时，可分别通过 JVM 参数
+`-Dskiko.rendering.macos.metalSynchronousLiveResize=false` 或
+`-Dskiko.rendering.windows.direct3DSynchronousLiveResize=false` 关闭。
 
 ## 全量单元测试
 
@@ -40,8 +58,8 @@ PC 包仍位于 `composeApp/build/compose/binaries/`。
 ```
 
 `fullTest` 同时连接所有 JVM、Android-KMP host 和普通 Android Debug／Release 测试，需主动执行；根 `check` 不再依赖此任务。
-当前基线为 JVM 2695、KMP host 807、普通 Android Debug／Release 238，共 3740 次执行。
-Android-KMP 库没有 Debug／Release 变体，原两套相同用例合并为一套 host 测试，因此不再按旧的 4547 次执行验收。
+各任务最低执行数见根目录 `build.gradle.kts` 的 `fullTest` 配置。Android-KMP 库的 host 测试只运行一套。
+Android 离线播放解析测试同时覆盖 API 24 和 35，验证 Room 读写、文件解析和三种语言下的错误消息。
 
 任务检查有用例模块的最少执行数、失败和跳过情况，避免漏接源集后以零测试通过。
 有意没有测试源码的任务可以是 `NO-SOURCE`。车机 UI 的本地化断言辅助函数仅属于 `jvmTest`。
@@ -55,7 +73,7 @@ host 测试显式启用 Android 资源，使用 Robolectric SDK 35 并初始化 
 ## 验收
 
 - KSP 必须实际生成 Android/JVM Room 实现；数据库版本、schema 身份哈希和 DDL 保持基线。
-- Lint 随应用 assemble 执行；同时验证配置缓存创建、复用及增量构建。
+- Lint 默认随应用 assemble 执行。若在 `local.properties` 中关闭了联动，需显式执行各应用的 `lintDebug` 和 `lintRelease`。同时验证配置缓存创建、复用及增量构建。
 - 每个 Android 应用、每种构建类型保留 ARM64、ARMv7、通用 APK，核对 Manifest、资源和原生库。
 - 签名未配置时保留未签名产物，完整配置时签名，缺项时报错。
 - 检查生产产物没有测试夹具／Robolectric，Android 类路径没有桌面页面和 VLCJ。
