@@ -549,10 +549,10 @@ class AutomotivePlayerUiLogicTest {
     }
 
     @Test
-    fun `artwork display spec defaults to vinyl with existing sizing`() {
+    fun `artwork display spec defaults to minimal cover with existing sizing`() {
         val spec = resolveAutomotiveArtworkDisplaySpec(artworkSize = 320.dp)
 
-        assertEquals(PlayerArtworkStyle.VINYL, spec.style)
+        assertEquals(PlayerArtworkStyle.MINIMAL_COVER, spec.style)
         assertEquals(320.dp, spec.artworkSize)
         assertEquals(0.76f, spec.vinylArtworkDiameterFraction)
         assertEquals(0.72f, spec.vinylInnerGlowDiameterFraction)

@@ -13,9 +13,9 @@ class PlayerArtworkStyleTest {
     }
 
     @Test
-    fun `player artwork style parser falls back to vinyl for missing or invalid names`() {
-        assertEquals(PlayerArtworkStyle.VINYL, playerArtworkStyleOrDefault(null))
-        assertEquals(PlayerArtworkStyle.VINYL, playerArtworkStyleOrDefault(""))
-        assertEquals(PlayerArtworkStyle.VINYL, playerArtworkStyleOrDefault("unknown"))
+    fun `player artwork style parser falls back to minimal cover for missing or invalid names`() {
+        assertEquals(PlayerArtworkStyle.MINIMAL_COVER, playerArtworkStyleOrDefault(null))
+        assertEquals(PlayerArtworkStyle.MINIMAL_COVER, playerArtworkStyleOrDefault(""))
+        assertEquals(PlayerArtworkStyle.MINIMAL_COVER, playerArtworkStyleOrDefault("unknown"))
     }
 }

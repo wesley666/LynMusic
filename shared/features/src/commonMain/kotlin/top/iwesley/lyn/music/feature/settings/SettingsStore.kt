@@ -36,6 +36,7 @@ import top.iwesley.lyn.music.core.model.DeviceInfoGateway
 import top.iwesley.lyn.music.core.model.DeviceInfoSnapshot
 import top.iwesley.lyn.music.core.model.DesktopLyricsPlatformService
 import top.iwesley.lyn.music.core.model.DEFAULT_MINIMIZE_WINDOW_ON_CLOSE
+import top.iwesley.lyn.music.core.model.DEFAULT_PLAYER_ARTWORK_STYLE
 import top.iwesley.lyn.music.core.model.LyricsShareFontLibraryPlatformService
 import top.iwesley.lyn.music.core.model.LyricsShareFontOption
 import top.iwesley.lyn.music.core.model.LyricsShareFontPreferencesStore
@@ -96,7 +97,7 @@ data class SettingsState(
     val navidromeWifiAudioQuality: NavidromeAudioQuality = NavidromeAudioQuality.Original,
     val navidromeMobileAudioQuality: NavidromeAudioQuality = NavidromeAudioQuality.Kbps192,
     val useAndroidExtensionDecoder: Boolean = false,
-    val playerArtworkStyle: PlayerArtworkStyle = PlayerArtworkStyle.VINYL,
+    val playerArtworkStyle: PlayerArtworkStyle = DEFAULT_PLAYER_ARTWORK_STYLE,
     val supportsLyricsShareFontImport: Boolean = false,
     val importedLyricsShareFonts: List<LyricsShareFontOption> = emptyList(),
     val lyricsShareFontsLoading: Boolean = false,
@@ -256,6 +257,7 @@ class SettingsStore(
         appLanguage = repository.appLanguage.value,
         autoOpenPlayerOnStartup = repository.autoOpenPlayerOnStartup.value,
         minimizeWindowOnClose = repository.minimizeWindowOnClose.value,
+        playerArtworkStyle = repository.playerArtworkStyle.value,
         currentDataRootPath = appDataLocationPlatformService.currentDataRootPath,
         pendingDataCleanupRootPath = appDataLocationPlatformService.pendingCleanupRootPath,
         supportsLyricsShareFontImport =

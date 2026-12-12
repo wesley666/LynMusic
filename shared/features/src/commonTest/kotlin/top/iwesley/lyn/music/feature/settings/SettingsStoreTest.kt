@@ -47,6 +47,7 @@ import top.iwesley.lyn.music.core.model.DeviceInfoGateway
 import top.iwesley.lyn.music.core.model.DeviceInfoSnapshot
 import top.iwesley.lyn.music.core.model.DesktopLyricsPlatformService
 import top.iwesley.lyn.music.core.model.DEFAULT_MINIMIZE_WINDOW_ON_CLOSE
+import top.iwesley.lyn.music.core.model.DEFAULT_PLAYER_ARTWORK_STYLE
 import top.iwesley.lyn.music.core.model.LyricsShareFontLibraryPlatformService
 import top.iwesley.lyn.music.core.model.LyricsShareFontKind
 import top.iwesley.lyn.music.core.model.LyricsShareFontOption
@@ -845,6 +846,7 @@ class SettingsStoreTest : UiResourceTest() {
         val scope = CoroutineScope(StandardTestDispatcher(testScheduler) + SupervisorJob())
         val store = SettingsStore(repository, scope)
 
+        assertLocalizedEquals(PlayerArtworkStyle.HALF_RECORD, store.state.value.playerArtworkStyle)
         advanceUntilIdle()
 
         assertLocalizedEquals(PlayerArtworkStyle.HALF_RECORD, store.state.value.playerArtworkStyle)
@@ -858,13 +860,13 @@ class SettingsStoreTest : UiResourceTest() {
         val store = SettingsStore(repository, scope)
 
         advanceUntilIdle()
-        assertLocalizedEquals(PlayerArtworkStyle.VINYL, store.state.value.playerArtworkStyle)
+        assertLocalizedEquals(PlayerArtworkStyle.MINIMAL_COVER, store.state.value.playerArtworkStyle)
 
-        store.dispatch(SettingsIntent.PlayerArtworkStyleChanged(PlayerArtworkStyle.MINIMAL_COVER))
+        store.dispatch(SettingsIntent.PlayerArtworkStyleChanged(PlayerArtworkStyle.VINYL))
         advanceUntilIdle()
 
-        assertLocalizedEquals(PlayerArtworkStyle.MINIMAL_COVER, store.state.value.playerArtworkStyle)
-        assertLocalizedEquals(PlayerArtworkStyle.MINIMAL_COVER, repository.currentPlayerArtworkStyle())
+        assertLocalizedEquals(PlayerArtworkStyle.VINYL, store.state.value.playerArtworkStyle)
+        assertLocalizedEquals(PlayerArtworkStyle.VINYL, repository.currentPlayerArtworkStyle())
         scope.cancel()
     }
 
@@ -2237,7 +2239,7 @@ private class FakeSettingsRepository(
     autoOpenPlayerOnStartup: Boolean = false,
     minimizeWindowOnClose: Boolean = DEFAULT_MINIMIZE_WINDOW_ON_CLOSE,
     useAndroidExtensionDecoder: Boolean = false,
-    playerArtworkStyle: PlayerArtworkStyle = PlayerArtworkStyle.VINYL,
+    playerArtworkStyle: PlayerArtworkStyle = DEFAULT_PLAYER_ARTWORK_STYLE,
     appDisplayScalePreset: AppDisplayScalePreset = AppDisplayScalePreset.Default,
     navidromeWifiAudioQuality: NavidromeAudioQuality = NavidromeAudioQuality.Original,
     navidromeMobileAudioQuality: NavidromeAudioQuality = NavidromeAudioQuality.Kbps192,

@@ -79,6 +79,7 @@ import top.iwesley.lyn.music.automotive.ui.PlayerArtworkDisplay
 import top.iwesley.lyn.music.LyricsStyleButton
 import top.iwesley.lyn.music.automotive.ui.PlayerLyricsPane
 import top.iwesley.lyn.music.core.model.AppDisplayScalePreset
+import top.iwesley.lyn.music.core.model.DEFAULT_PLAYER_ARTWORK_STYLE
 import top.iwesley.lyn.music.core.model.PlaybackSnapshot
 import top.iwesley.lyn.music.core.model.PlayerArtworkStyle
 import top.iwesley.lyn.music.core.model.Track
@@ -481,7 +482,7 @@ internal data class AutomotiveArtworkDisplaySpec(
 
 internal fun resolveAutomotiveArtworkDisplaySpec(
     artworkSize: Dp,
-    playerArtworkStyle: PlayerArtworkStyle = PlayerArtworkStyle.VINYL,
+    playerArtworkStyle: PlayerArtworkStyle = DEFAULT_PLAYER_ARTWORK_STYLE,
 ): AutomotiveArtworkDisplaySpec {
     return AutomotiveArtworkDisplaySpec(
         style = playerArtworkStyle,

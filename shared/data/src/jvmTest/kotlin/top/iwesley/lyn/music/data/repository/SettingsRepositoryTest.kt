@@ -17,6 +17,7 @@ import top.iwesley.lyn.music.core.model.AppThemeTokens
 import top.iwesley.lyn.music.core.model.AutoPlayOnStartupPreferencesStore
 import top.iwesley.lyn.music.core.model.AutoOpenPlayerOnStartupPreferencesStore
 import top.iwesley.lyn.music.core.model.CompactPlayerLyricsPreferencesStore
+import top.iwesley.lyn.music.core.model.DEFAULT_PLAYER_ARTWORK_STYLE
 import top.iwesley.lyn.music.core.model.DesktopLyricsPreferencesStore
 import top.iwesley.lyn.music.core.model.DesktopVlcPreferencesStore
 import top.iwesley.lyn.music.core.model.LyricsResponseFormat
@@ -331,7 +332,7 @@ class SettingsRepositoryTest {
     }
 
     @Test
-    fun `player artwork style preference defaults to vinyl`() = runTest {
+    fun `player artwork style preference defaults to minimal cover`() = runTest {
         val database = createSettingsTestDatabase()
         val preferences = FakePreferencesStore()
         val repository = DefaultSettingsRepository(
@@ -342,7 +343,7 @@ class SettingsRepositoryTest {
             playerArtworkStylePreferencesStore = preferences,
         )
 
-        assertEquals(PlayerArtworkStyle.VINYL, repository.playerArtworkStyle.value)
+        assertEquals(PlayerArtworkStyle.MINIMAL_COVER, repository.playerArtworkStyle.value)
     }
 
     @Test
@@ -729,7 +730,7 @@ private class FakePreferencesStore : SambaCachePreferencesStore, ThemePreference
     override val autoOpenPlayerOnStartup = MutableStateFlow(false)
     override val minimizeWindowOnClose = MutableStateFlow(true)
     override val useAndroidExtensionDecoder = MutableStateFlow(false)
-    override val playerArtworkStyle = MutableStateFlow(PlayerArtworkStyle.VINYL)
+    override val playerArtworkStyle = MutableStateFlow(DEFAULT_PLAYER_ARTWORK_STYLE)
     override val navidromeWifiAudioQuality = MutableStateFlow(NavidromeAudioQuality.Original)
     override val navidromeMobileAudioQuality = MutableStateFlow(NavidromeAudioQuality.Kbps192)
     override val selectedTheme = MutableStateFlow(AppThemeId.Ocean)

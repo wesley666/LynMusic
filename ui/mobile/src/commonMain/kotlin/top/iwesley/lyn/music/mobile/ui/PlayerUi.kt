@@ -890,14 +890,22 @@ internal fun resolvePlayerInfoVinylSize(
     maxHeight: Dp,
     compact: Boolean,
     hasCompactLyrics: Boolean,
+    isPhonePortrait: Boolean = false,
+    compactLyricsLineHeight: Dp = 0.dp,
 ): Dp {
     return if (compact) {
-        val widthBound = maxWidth * 0.90f //if (hasCompactLyrics) 0.90f else 0.90f
-        val heightReserve = 32.dp //if (hasCompactLyrics) 32.dp else 32.dp
-        val heightBound = (maxHeight - heightReserve).coerceAtLeast(180.dp)
+        val widthBound = maxWidth * (if (isPhonePortrait) 0.94f else 0.90f)
+        val reserveLyricsSpace = isPhonePortrait && hasCompactLyrics
+        // The cover is centered, so only half of the remaining height is below it.
+        val heightReserve = if (reserveLyricsSpace) {
+            maxOf(32.dp, (compactLyricsLineHeight + 4.dp) * 2)
+        } else {
+            32.dp
+        }
+        val heightBound = (maxHeight - heightReserve).coerceAtLeast(0.dp)
         minOf(widthBound, heightBound).coerceIn(
-            minimumValue = 220.dp,
-            maximumValue = 400.dp //if (hasCompactLyrics) 400.dp else 400.dp
+            minimumValue = if (reserveLyricsSpace) minOf(220.dp, heightBound, maxWidth) else 220.dp,
+            maximumValue = 400.dp,
         )
     } else {
         minOf(maxWidth * 0.88f, maxHeight * 0.74f).coerceIn(
@@ -1185,6 +1193,7 @@ private fun PlayerOverlay(
             val mobilePlayback = true
             val immersiveDesktopTrafficLightsInset = 0.dp
             val wide = layoutProfile.isExpandedLayout
+            val isPhonePortrait = layoutProfile.isPortrait && !layoutProfile.isExpandedDevice
             if (presentation.isLyricsStyleVisible) {
                 PlayerLyricsSettingsOverlay(state, mobile = mobilePlayback && !wide, onIntent = onPlayerIntent, backdrop = lyricsSettingsBackdrop)
             }
@@ -1211,7 +1220,7 @@ private fun PlayerOverlay(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(horizontal = 26.dp, vertical = 20.dp),
+                    .padding(horizontal = if (isPhonePortrait) 16.dp else 26.dp, vertical = 20.dp),
                 verticalArrangement = Arrangement.spacedBy(20.dp),
             ) {
                 if (!isPureMode) {
@@ -1320,6 +1329,7 @@ private fun PlayerOverlay(
                         state = state,
                         track = track,
                         artworkBitmap = null,
+                        isPhonePortrait = isPhonePortrait,
                         showCompactPlayerLyrics = showCompactPlayerLyrics,
                         playerArtworkStyle = playerArtworkStyle,
                         onPlayerIntent = onPlayerIntent,
@@ -1393,6 +1403,7 @@ private fun PlayerOverlay(
                         track = track,
                         mobilePlayback = mobilePlayback,
                         wide = wide,
+                        isPhonePortrait = isPhonePortrait,
                         showEqualizerEntry = showPhoneEqualizerEntry,
                         onOpenEqualizer = onOpenEqualizer,
                         isFavorite = isFavorite,
@@ -1497,6 +1508,7 @@ private fun MobilePlayerPrimaryPane(
     state: PlayerState,
     track: Track,
     artworkBitmap: ImageBitmap?,
+    isPhonePortrait: Boolean,
     showCompactPlayerLyrics: Boolean,
     playerArtworkStyle: PlayerArtworkStyle,
     onPlayerIntent: (PlayerIntent) -> Unit,
@@ -1534,6 +1546,8 @@ private fun MobilePlayerPrimaryPane(
                 playerArtworkStyle = playerArtworkStyle,
                 modifier = Modifier.fillMaxSize(),
                 compact = true,
+                isPhonePortrait = isPhonePortrait,
+                showCompactPlayerLyrics = showCompactPlayerLyrics,
                 compactLyricsText = displayCompactLyricsText,
                 compactLyricsStyle = state.lyricsStyle,
                 compactLyricsFont = compactLyricsFont,
@@ -1570,6 +1584,8 @@ private fun PlayerInfoPane(
     playerArtworkStyle: PlayerArtworkStyle,
     modifier: Modifier = Modifier,
     compact: Boolean = false,
+    isPhonePortrait: Boolean = false,
+    showCompactPlayerLyrics: Boolean = false,
     compactLyricsText: String? = null,
     compactLyricsStyle: top.iwesley.lyn.music.core.model.PlayerLyricsStyle = top.iwesley.lyn.music.core.model.PlayerLyricsStyle(),
     compactLyricsFont: androidx.compose.ui.text.font.FontFamily? = null,
@@ -1579,27 +1595,36 @@ private fun PlayerInfoPane(
         modifier = modifier.fillMaxSize(),
         contentAlignment = Alignment.Center,
     ) {
-        val hasCompactLyrics = compact && !compactLyricsText.isNullOrBlank()
-        val vinylSize = remember(maxWidth, maxHeight, compact, hasCompactLyrics) {
-            resolvePlayerInfoVinylSize(
-                maxWidth = maxWidth,
-                maxHeight = maxHeight,
-                compact = compact,
-                hasCompactLyrics = hasCompactLyrics,
-            )
+        val lyricsTextStyle = if (compact && showCompactPlayerLyrics) {
+            MaterialTheme.typography.bodyLarge.withPlayerLyricsStyle(compactLyricsStyle, compactLyricsFont)
+        } else {
+            null
         }
-        val compactLyricsAreaTopOffset = ((maxHeight - vinylSize) / 2) + vinylSize
-        val compactLyricsAreaHeight = (maxHeight - compactLyricsAreaTopOffset).coerceAtLeast(0.dp)
-        if (onPlayerIntent != null) {
+        val lyricsLineHeight = if (isPhonePortrait && lyricsTextStyle != null && lyricsTextStyle.lineHeight.isSp) {
+            with(LocalDensity.current) { lyricsTextStyle.lineHeight.toDp() }
+        } else {
+            0.dp
+        }
+        // Reserve by preference, even while the next track's lyrics are loading.
+        val vinylSize = resolvePlayerInfoVinylSize(
+            maxWidth = maxWidth,
+            maxHeight = maxHeight,
+            compact = compact,
+            hasCompactLyrics = showCompactPlayerLyrics,
+            isPhonePortrait = isPhonePortrait,
+            compactLyricsLineHeight = lyricsLineHeight,
+        )
+        if (vinylSize > 0.dp && onPlayerIntent != null) {
             SwipeablePlayerArtwork(
                 snapshot = snapshot,
                 artworkBitmap = artworkBitmap,
                 playerArtworkStyle = playerArtworkStyle,
                 vinylSize = vinylSize,
+                isPhonePortrait = isPhonePortrait,
                 onPlayerIntent = onPlayerIntent,
                 modifier = Modifier.align(Alignment.Center),
             )
-        } else {
+        } else if (vinylSize > 0.dp) {
             PlayerArtworkDisplay(
                 style = playerArtworkStyle,
                 artworkSize = vinylSize,
@@ -1614,11 +1639,15 @@ private fun PlayerInfoPane(
                 modifier = Modifier.align(Alignment.Center),
             )
         }
-        if (hasCompactLyrics) {
+        if (lyricsTextStyle != null && !compactLyricsText.isNullOrBlank()) {
+            val compactLyricsAreaHeight = if (vinylSize > 0.dp) {
+                ((maxHeight - vinylSize) / 2).coerceAtLeast(0.dp)
+            } else {
+                maxHeight
+            }
             Box(
                 modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .offset(y = compactLyricsAreaTopOffset)
+                    .align(Alignment.BottomCenter)
                     .fillMaxWidth()
                     .height(compactLyricsAreaHeight),
                 contentAlignment = Alignment.Center,
@@ -1629,7 +1658,7 @@ private fun PlayerInfoPane(
                         .fillMaxWidth()
                         .padding(horizontal = 28.dp)
                         .basicMarquee(),
-                    style = MaterialTheme.typography.bodyLarge.withPlayerLyricsStyle(compactLyricsStyle, compactLyricsFont),
+                    style = lyricsTextStyle,
                     color = Color(compactLyricsStyle.highlightArgb).copy(alpha = 0.78f),
                     textAlign = TextAlign.Center,
                     maxLines = 1,
@@ -1646,6 +1675,7 @@ private fun SwipeablePlayerArtwork(
     artworkBitmap: ImageBitmap?,
     playerArtworkStyle: PlayerArtworkStyle,
     vinylSize: Dp,
+    isPhonePortrait: Boolean,
     onPlayerIntent: (PlayerIntent) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -1654,9 +1684,10 @@ private fun SwipeablePlayerArtwork(
     val maxVisualOffsetPx = with(density) {
         minOf(vinylSize * 0.32f, 132.dp).toPx()
     }
+    val maxDragOffsetPx = if (isPhonePortrait) maxOf(maxVisualOffsetPx, swipeThresholdPx) else maxVisualOffsetPx
     var dragOffsetPx by remember(snapshot.currentTrack?.id) { mutableStateOf(0f) }
     val animatedDragOffsetPx by animateFloatAsState(
-        targetValue = dragOffsetPx,
+        targetValue = dragOffsetPx.coerceIn(-maxVisualOffsetPx, maxVisualOffsetPx),
         animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
         label = "player-artwork-swipe-offset",
     )
@@ -1664,13 +1695,13 @@ private fun SwipeablePlayerArtwork(
         modifier = modifier
             .size(vinylSize)
             .offset { IntOffset(animatedDragOffsetPx.roundToInt(), 0) }
-            .pointerInput(snapshot.currentTrack?.id, swipeThresholdPx, maxVisualOffsetPx) {
+            .pointerInput(snapshot.currentTrack?.id, swipeThresholdPx, maxDragOffsetPx) {
                 detectHorizontalDragGestures(
                     onHorizontalDrag = { _, dragAmount ->
                         dragOffsetPx = resolvePlayerArtworkDragOffsetPx(
                             currentOffsetPx = dragOffsetPx,
                             dragAmountPx = dragAmount,
-                            maxVisualOffsetPx = maxVisualOffsetPx,
+                            maxVisualOffsetPx = maxDragOffsetPx,
                         )
                     },
                     onDragEnd = {
@@ -1713,6 +1744,7 @@ private fun PlayerBottomControls(
     track: Track,
     mobilePlayback: Boolean,
     wide: Boolean,
+    isPhonePortrait: Boolean,
     showEqualizerEntry: Boolean,
     onOpenEqualizer: () -> Unit,
     isFavorite: Boolean,
@@ -1776,10 +1808,11 @@ private fun PlayerBottomControls(
         val mobileSkipIconSize = 32.dp
         val mobilePlayButtonSize = 76.dp
         val mobilePlayIconSize = 52.dp
+        val horizontalPadding = if (isPhonePortrait) 8.dp else 12.dp
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 5.dp),
+                .padding(start = horizontalPadding, end = horizontalPadding, top = 12.dp, bottom = 5.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Row(
