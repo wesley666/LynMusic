@@ -6,6 +6,7 @@ import top.iwesley.lyn.music.core.model.UiText
 import top.iwesley.lyn.music.core.model.uiText
 import android.content.Context
 import android.content.Intent
+import android.media.audiofx.AudioEffect
 import android.media.audiofx.Equalizer
 import android.os.Handler
 import android.os.Looper
@@ -31,6 +32,7 @@ import top.iwesley.lyn.music.core.model.DiagnosticLogger
 import top.iwesley.lyn.music.core.model.EqualizerPlatformService
 import top.iwesley.lyn.music.core.model.clampEqualizerLevel
 import top.iwesley.lyn.music.core.model.error
+import top.iwesley.lyn.music.core.model.warn
 import kotlin.math.roundToInt
 
 data class AndroidEqualizerBand(
@@ -52,7 +54,7 @@ data class AndroidEqualizerState(
     val bands: List<AndroidEqualizerBand> = emptyList(),
     val presets: List<AndroidEqualizerPreset> = emptyList(),
     val selectedPresetName: String? = null,
-    val errorMessage: UiText? = uiText(Res.string.equalizer_playback_required),
+    val errorMessage: UiText? = null,
 )
 
 interface AndroidEqualizerUiService {
@@ -152,10 +154,15 @@ internal class AndroidEqualizerController(
     private val preferencesStore: AndroidEqualizerPreferencesStore,
     private val logger: DiagnosticLogger,
 ) {
+    private class EqualizerSession(val id: Int, val effect: Equalizer) {
+        var appliedPreferences: AndroidEqualizerPreferencesSnapshot? = null
+        var useIndividualBandUpdates = false
+    }
+
     private val handler = Handler(Looper.getMainLooper())
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var player: ExoPlayer? = null
-    private var equalizer: Equalizer? = null
+    private var equalizerSession: EqualizerSession? = null
     private var equalizerUnavailableForSession = false
     private var released = false
     private var currentPreferences = AndroidEqualizerPreferencesSnapshot(
@@ -218,6 +225,12 @@ internal class AndroidEqualizerController(
 
     @OptIn(UnstableApi::class)
     private fun bindAudioSession(audioSessionId: Int) {
+        if (released) return
+        val session = equalizerSession
+        if (session != null && session.id == audioSessionId && session.appliedPreferences != null) {
+            applyPreferences()
+            return
+        }
         equalizerUnavailableForSession = false
         releaseEqualizer()
         if (audioSessionId == C.AUDIO_SESSION_ID_UNSET || audioSessionId == 0) {
@@ -233,12 +246,12 @@ internal class AndroidEqualizerController(
             equalizerUnavailableForSession = true
             publishUnavailable()
         }.getOrNull() ?: return
-        equalizer = nextEqualizer
+        equalizerSession = EqualizerSession(audioSessionId, nextEqualizer)
         applyPreferences()
     }
 
     private fun applyPreferences() {
-        val eq = equalizer ?: run {
+        val session = equalizerSession ?: run {
             if (equalizerUnavailableForSession) {
                 publishUnavailable()
             } else {
@@ -246,45 +259,70 @@ internal class AndroidEqualizerController(
             }
             return
         }
+        val preferences = currentPreferences
+        val eq = session.effect
         runCatching {
-            if (currentPreferences.enabled) {
-                eq.setEnabled(true)
-                val presetName = currentPreferences.presetName
+            val enabled = eq.enabled
+            if (session.appliedPreferences == preferences && enabled == preferences.enabled) return
+            // Restore the curve before first enable and keep the effect running during live edits.
+            if (preferences.enabled) {
+                val presetName = preferences.presetName
                 val presetIndex = if (presetName != null) findPresetIndex(eq, presetName) else null
                 if (presetIndex != null) {
                     eq.usePreset(presetIndex.toShort())
                 } else {
-                    applyManualBandLevels(eq)
+                    applyManualBandLevels(session, preferences.bandLevels)
                 }
-            } else {
-                eq.setEnabled(false)
             }
-            AndroidEqualizerRegistry.publish(readState(eq, currentPreferences, errorMessage = null))
+            if (enabled != preferences.enabled) {
+                val status = eq.setEnabled(preferences.enabled)
+                check(status == AudioEffect.SUCCESS) { "Equalizer.setEnabled failed with status $status" }
+            }
+            val state = readState(eq, preferences, errorMessage = null)
+            session.appliedPreferences = preferences
+            AndroidEqualizerRegistry.publish(state)
         }.onFailure { throwable ->
+            session.appliedPreferences = null
             logger.error(ANDROID_EQUALIZER_LOG_TAG, throwable) {
                 "equalizer-apply-failed"
             }
-            AndroidEqualizerRegistry.publish(
-                readState(
-                    eq = eq,
-                    preferences = currentPreferences,
-                    errorMessage = uiText(Res.string.equalizer_apply_failed),
-                ),
-            )
+            val error = uiText(Res.string.equalizer_apply_failed)
+            val state = runCatching { readState(eq, preferences, errorMessage = error) }
+                .getOrElse { AndroidEqualizerState(enabled = preferences.enabled, errorMessage = error) }
+            AndroidEqualizerRegistry.publish(state)
         }
     }
 
-    private fun applyManualBandLevels(eq: Equalizer) {
+    private fun applyManualBandLevels(session: EqualizerSession, bandLevels: Map<Int, Int>) {
+        val eq = session.effect
         val range = eq.bandLevelRange
         val minLevel = range.getOrNull(0)?.toInt() ?: DEFAULT_EQUALIZER_MIN_LEVEL_MB
         val maxLevel = range.getOrNull(1)?.toInt() ?: DEFAULT_EQUALIZER_MAX_LEVEL_MB
         val bandCount = eq.numberOfBands.toInt().coerceAtLeast(0)
-        for (index in 0 until bandCount) {
-            val band = index.toShort()
-            val centerFrequencyHz = eq.getCenterFreq(band).milliHzToHz()
-            val level = currentPreferences.bandLevels[centerFrequencyHz] ?: 0
-            eq.setBandLevel(band, clampEqualizerLevel(level, minLevel, maxLevel).toShort())
+        if (bandCount == 0) return
+        val levels = ShortArray(bandCount) { index ->
+            val centerFrequencyHz = eq.getCenterFreq(index.toShort()).milliHzToHz()
+            clampEqualizerLevel(bandLevels[centerFrequencyHz] ?: 0, minLevel, maxLevel).toShort()
         }
+        if (!session.useIndividualBandUpdates) {
+            val settings = Equalizer.Settings().apply {
+                curPreset = -1 // A negative preset selects custom band levels.
+                numBands = levels.size.toShort()
+                this.bandLevels = levels
+            }
+            try {
+                eq.setProperties(settings)
+                return
+            } catch (failure: IllegalStateException) {
+                throw failure
+            } catch (failure: RuntimeException) {
+                logger.warn(ANDROID_EQUALIZER_LOG_TAG) {
+                    "equalizer-batch-fallback sessionId=${session.id} cause=${failure.javaClass.simpleName}"
+                }
+            }
+        }
+        levels.forEachIndexed { index, level -> eq.setBandLevel(index.toShort(), level) }
+        session.useIndividualBandUpdates = true
     }
 
     private fun readState(
@@ -330,7 +368,6 @@ internal class AndroidEqualizerController(
                 active = false,
                 enabled = currentPreferences.enabled,
                 selectedPresetName = currentPreferences.presetName,
-                errorMessage = uiText(Res.string.equalizer_playback_required),
             ),
         )
     }
@@ -348,8 +385,8 @@ internal class AndroidEqualizerController(
     }
 
     private fun releaseEqualizer() {
-        equalizer?.release()
-        equalizer = null
+        equalizerSession?.effect?.release()
+        equalizerSession = null
     }
 
     private fun findPresetIndex(eq: Equalizer, name: String): Int? {

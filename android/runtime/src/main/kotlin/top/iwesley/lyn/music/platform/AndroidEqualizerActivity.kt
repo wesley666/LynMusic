@@ -22,7 +22,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -48,6 +47,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
@@ -62,11 +62,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
@@ -288,10 +290,10 @@ private fun EqualizerPresetRow(
     var expanded by remember { mutableStateOf(false) }
     Row(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box {
+        Box(modifier = Modifier.weight(1f)) {
             OutlinedButton(
                 onClick = { expanded = true },
                 enabled = state.active && state.enabled,
@@ -336,14 +338,18 @@ private fun EqualizerPresetRow(
                 }
             }
         }
+        val error = state.errorMessage
         Text(
+            modifier = Modifier.weight(1f),
             text = when {
-                !state.supported -> uiString(Res.string.common_unavailable)
+                !state.supported || (error != null && state.bands.isEmpty()) -> uiString(Res.string.common_unavailable)
+                error != null -> error.nativeDisplayText()
                 !state.active -> uiString(Res.string.equalizer_waiting_for_playback)
                 state.enabled -> uiString(Res.string.equalizer_enabled_state)
                 else -> uiString(Res.string.equalizer_disabled_state)
             },
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.End,
+            color = if (error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
             style = MaterialTheme.typography.bodyMedium,
         )
     }
@@ -406,6 +412,7 @@ private fun EqualizerBands(
             }
         }
         if (state.bands.isEmpty()) {
+            val error = state.errorMessage
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -417,8 +424,14 @@ private fun EqualizerBands(
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
-                    text = state.errorMessage?.nativeDisplayText() ?: uiString(Res.string.equalizer_no_adjustable_bands),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                    text = error?.nativeDisplayText() ?: if (state.active) {
+                        uiString(Res.string.equalizer_no_adjustable_bands)
+                    } else {
+                        uiString(Res.string.equalizer_playback_required)
+                    },
+                    textAlign = TextAlign.Center,
+                    color = if (error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         }
@@ -544,29 +557,16 @@ private fun EqualizerFooter(
     state: AndroidEqualizerState,
     onReset: () -> Unit,
 ) {
-    Column(
-        verticalArrangement = Arrangement.spacedBy(18.dp),
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.End,
     ) {
-        state.errorMessage?.takeIf { !state.supported || !state.active }?.let { message ->
-            Text(
-                text = message.nativeDisplayText(),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                style = MaterialTheme.typography.bodyMedium,
-            )
-        }
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.End,
-            verticalAlignment = Alignment.CenterVertically,
+        Button(
+            onClick = onReset,
+            enabled = state.active,
+            shape = RoundedCornerShape(999.dp),
         ) {
-            Spacer(modifier = Modifier.weight(1f))
-            Button(
-                onClick = onReset,
-                enabled = state.active,
-                shape = RoundedCornerShape(999.dp),
-            ) {
-                Text(uiString(Res.string.common_reset))
-            }
+            Text(uiString(Res.string.common_reset))
         }
     }
 }
@@ -611,7 +611,7 @@ private fun AndroidEqualizerTheme(
         )
     }
     MaterialTheme(
-        colorScheme = palette.toEqualizerColorScheme(),
+        colorScheme = remember(palette) { palette.toEqualizerColorScheme() },
         typography = Typography(),
     ) {
         CompositionLocalProvider(
@@ -638,6 +638,7 @@ private fun AppThemePalette.toEqualizerColorScheme(): ColorScheme {
         onTertiaryContainer = Color(onSurfaceArgb),
         background = Color(backgroundArgb),
         onBackground = Color(onBackgroundArgb),
+        error = if (Color(backgroundArgb).luminance() > 0.5f) lightColorScheme().error else darkColorScheme().error,
         surface = Color(surfaceArgb),
         onSurface = Color(onSurfaceArgb),
         surfaceVariant = Color(surfaceVariantArgb),
