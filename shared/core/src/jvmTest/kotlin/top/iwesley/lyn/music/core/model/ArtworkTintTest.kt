@@ -185,6 +185,38 @@ class ArtworkTintTest {
         val blue = spec.baseColorArgb and 0xFF
         assertTrue(abs(blue - red) <= 4 && abs(blue - green) <= 4, "Expected neutral base color, got rgb=($red,$green,$blue)")
     }
+
+    @Test
+    fun `lyrics share background spec guarantees WCAG AA for 0xD9 footer even with pure-white cover and light override base`() {
+        val size = 64
+        val whitePixels = IntArray(size * size) { opaqueColor(255, 255, 255) }
+        val blurred = blurArgbPixelsClampToEdge(whitePixels, size, size, radius = 6)
+
+        val spec = deriveLyricsShareArtworkBackgroundSpec(
+            sourcePixels = whitePixels,
+            sourceWidth = size,
+            sourceHeight = size,
+            blurredPixels = blurred,
+            blurredWidth = size,
+            blurredHeight = size,
+            overrideBaseColorArgb = 0xFFFFFFFF.toInt(),
+        )
+
+        assertTrue(spec.uniformScrimAlpha >= 0.20f)
+        assertTrue(spec.topScrimAlpha <= spec.middleScrimAlpha)
+        assertTrue(spec.middleScrimAlpha <= spec.bottomScrimAlpha)
+
+        val footerAlpha = 0xD9 / 255f
+        for (y in listOf(0.0f, 0.15f, 0.35f, 0.52f, 0.75f, 1.0f)) {
+            val scrimAlpha = interpolateVerticalScrim(spec, y)
+            val afterCover = compositeOverOpaque(opaqueColor(255, 255, 255), spec.coverAlpha, spec.baseColorArgb)
+            val afterUniform = compositeOverOpaque(0xFF000000.toInt(), spec.uniformScrimAlpha, afterCover)
+            val finalBackground = compositeOverOpaque(0xFF000000.toInt(), scrimAlpha, afterUniform)
+            val footerForeground = compositeOverOpaque(0xFFFFFFFF.toInt(), footerAlpha, finalBackground)
+            val contrast = wcagContrastRatio(footerForeground, finalBackground)
+            assertTrue(contrast >= 4.5f, "Expected >= 4.5:1 for 0xD9 footer at y=$y, got $contrast")
+        }
+    }
 }
 
 private fun interpolateVerticalScrim(spec: PlayerArtworkBackgroundSpec, yFraction: Float): Float {

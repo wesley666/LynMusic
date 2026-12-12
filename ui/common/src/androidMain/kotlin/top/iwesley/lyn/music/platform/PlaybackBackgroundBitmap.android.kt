@@ -1,6 +1,7 @@
 package top.iwesley.lyn.music.platform
 
 import android.content.Context
+import android.annotation.SuppressLint
 import android.graphics.Bitmap
 import android.graphics.ColorSpace
 import android.os.Build
@@ -17,8 +18,10 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import top.iwesley.lyn.music.ArtworkDecodeSize
+import top.iwesley.lyn.music.core.model.DEFAULT_LYRICS_SHARE_ARTWORK_BACKGROUND_SPEC
 import top.iwesley.lyn.music.core.model.DEFAULT_PLAYER_ARTWORK_BACKGROUND_SPEC
 import top.iwesley.lyn.music.core.model.blurArgbPixelsClampToEdgeFloat
+import top.iwesley.lyn.music.core.model.deriveLyricsShareArtworkBackgroundSpec
 import top.iwesley.lyn.music.core.model.derivePlayerArtworkBackgroundSpec
 import top.iwesley.lyn.music.core.model.premultipliedFloatRgbaToStraightArgb
 import top.iwesley.lyn.music.core.model.resolveArtworkBlurRadius
@@ -37,6 +40,7 @@ actual fun rememberPreparedPlaybackBackground(
         return PreparedPlaybackBackgroundState.Fallback(
             blurredBitmap = null,
             spec = DEFAULT_PLAYER_ARTWORK_BACKGROUND_SPEC,
+            lyricsShareSpec = DEFAULT_LYRICS_SHARE_ARTWORK_BACKGROUND_SPEC,
         )
     }
     val hasLocator = !locator.isNullOrBlank()
@@ -73,6 +77,7 @@ actual fun rememberPreparedPlaybackBackgroundForResolvedTarget(
         return PreparedPlaybackBackgroundState.Fallback(
             blurredBitmap = null,
             spec = DEFAULT_PLAYER_ARTWORK_BACKGROUND_SPEC,
+            lyricsShareSpec = DEFAULT_LYRICS_SHARE_ARTWORK_BACKGROUND_SPEC,
         )
     }
     val context = LocalContext.current.applicationContext
@@ -93,6 +98,7 @@ actual fun rememberPreparedPlaybackBackgroundForResolvedTarget(
                 blurredBitmap = cached.blurredBitmap,
                 spec = cached.spec,
                 nativeHandle = cached.nativeHandle,
+                lyricsShareSpec = cached.lyricsShareSpec,
             )
         } ?: PreparedPlaybackBackgroundState.Loading
     }
@@ -117,6 +123,7 @@ actual fun rememberPreparedPlaybackBackgroundForResolvedTarget(
                 blurredBitmap = cached.blurredBitmap,
                 spec = cached.spec,
                 nativeHandle = cached.nativeHandle,
+                lyricsShareSpec = cached.lyricsShareSpec,
             )
             return@produceState
         }
@@ -133,6 +140,7 @@ actual fun rememberPreparedPlaybackBackgroundForResolvedTarget(
                 blurredBitmap = prepared.blurredBitmap,
                 spec = prepared.spec,
                 nativeHandle = prepared.nativeHandle,
+                lyricsShareSpec = prepared.lyricsShareSpec,
             )
         } else {
             value = resolveAndroidDefaultPlaybackBackground()
@@ -155,6 +163,7 @@ private suspend fun resolveAndroidDefaultPlaybackBackground(): PreparedPlaybackB
             blurredBitmap = entry?.blurredBitmap,
             spec = entry?.spec ?: DEFAULT_PLAYER_ARTWORK_BACKGROUND_SPEC,
             nativeHandle = entry?.nativeHandle,
+            lyricsShareSpec = entry?.lyricsShareSpec ?: DEFAULT_LYRICS_SHARE_ARTWORK_BACKGROUND_SPEC,
         )
     }
 }
@@ -204,6 +213,14 @@ private fun prepareAndroidBackgroundEntryFromBitmap(
             blurredWidth = width,
             blurredHeight = height,
         )
+        val lyricsShareSpec = deriveLyricsShareArtworkBackgroundSpec(
+            sourcePixels = sourcePixels,
+            sourceWidth = width,
+            sourceHeight = height,
+            blurredPixels = blurredArgbPixels,
+            blurredWidth = width,
+            blurredHeight = height,
+        )
 
         val f16Bitmap = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             createAndroidRgbaF16BitmapOrNull(blurredFloatRgba, width, height)
@@ -221,6 +238,7 @@ private fun prepareAndroidBackgroundEntryFromBitmap(
             blurredBitmap = finalBitmap.asImageBitmap(),
             spec = spec,
             sizeBytes = width.toLong() * height.toLong() * bytesPerPixel,
+            lyricsShareSpec = lyricsShareSpec,
         )
     } finally {
         argbBitmap.recycle()
@@ -228,6 +246,7 @@ private fun prepareAndroidBackgroundEntryFromBitmap(
 }
 
 @RequiresApi(Build.VERSION_CODES.O)
+@SuppressLint("HalfFloat")
 private fun createAndroidRgbaF16BitmapOrNull(
     rgbaFloats: FloatArray,
     width: Int,

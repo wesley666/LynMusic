@@ -7,17 +7,23 @@ import top.iwesley.lyn.music.core.model.UiTextException
 import top.iwesley.lyn.music.core.model.UiTextArgumentException
 import top.iwesley.lyn.music.core.model.UiTextUnsupportedException
 import android.Manifest
+import android.annotation.SuppressLint
 import android.content.Context
 import android.content.ClipData
 import android.content.ContentValues
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.BitmapShader
 import android.graphics.Canvas
+import android.graphics.ColorSpace
+import android.graphics.ImageDecoder
 import android.graphics.LinearGradient
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RadialGradient
 import android.graphics.RectF
+import android.graphics.RuntimeShader
 import android.graphics.Shader
 import android.graphics.Typeface
 import android.media.MediaScannerConnection
@@ -27,17 +33,26 @@ import android.provider.MediaStore
 import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
+import android.util.Half
 import androidx.activity.ComponentActivity
+import androidx.annotation.RequiresApi
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.net.URI
 import java.net.URL
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlin.math.max
+import kotlin.math.roundToInt
+import org.jetbrains.compose.resources.getDrawableResourceBytes
+import org.jetbrains.compose.resources.getSystemResourceEnvironment
 import top.iwesley.lyn.music.core.model.DEFAULT_LYRICS_SHARE_FONT_PREVIEW_TEXT
+import top.iwesley.lyn.music.core.model.PLAYBACK_BACKGROUND_DITHER_TILE_SIZE
+import top.iwesley.lyn.music.core.model.PlayerArtworkBackgroundSpec
 import top.iwesley.lyn.music.core.model.androidLyricsShareBuiltInFontNameText
 import top.iwesley.lyn.music.core.model.LyricsShareCardModel
 import top.iwesley.lyn.music.core.model.GlobalDiagnosticLogger
@@ -50,13 +65,17 @@ import top.iwesley.lyn.music.core.model.LyricsSharePlatformService
 import top.iwesley.lyn.music.core.model.resolveUiString
 import top.iwesley.lyn.music.core.model.LyricsShareSaveResult
 import top.iwesley.lyn.music.core.model.LyricsShareTemplate
-import top.iwesley.lyn.music.core.model.PlaybackArtworkBackgroundPalette
 import top.iwesley.lyn.music.core.model.UnsupportedLyricsShareFontLibraryPlatformService
 import top.iwesley.lyn.music.core.model.argbWithAlpha
+import top.iwesley.lyn.music.core.model.blurArgbPixelsClampToEdgeFloat
 import top.iwesley.lyn.music.core.model.buildLyricsShareTitleArtistLine
+import top.iwesley.lyn.music.core.model.deriveLyricsShareArtworkBackgroundSpec
+import top.iwesley.lyn.music.core.model.generatePlaybackBackgroundDitherTilePixels
+import top.iwesley.lyn.music.core.model.isCompleteArtworkPayload
+import top.iwesley.lyn.music.core.model.premultipliedFloatRgbaToStraightArgb
+import top.iwesley.lyn.music.core.model.resolveArtworkBlurRadius
 import top.iwesley.lyn.music.core.model.resolveUiText
 import top.iwesley.lyn.music.core.model.AppLanguageRuntime
-import top.iwesley.lyn.music.core.model.derivePlaybackArtworkBackgroundPalette
 import top.iwesley.lyn.music.core.model.normalizedArtworkCacheLocator
 import top.iwesley.lyn.music.core.model.parseEmbyCoverLocator
 import top.iwesley.lyn.music.core.model.parseFnMusicCoverLocator
@@ -84,9 +103,13 @@ class AndroidLyricsSharePlatformService(
 
     override suspend fun buildPreview(model: LyricsShareCardModel): Result<ByteArray> = withContext(Dispatchers.IO) {
         runCatching {
-            val artwork = loadArtworkBitmap(model.artworkLocator, model.artworkCacheKey)
-            val importedTypeface = resolveAndroidLyricsShareTypeface(fontLibraryPlatformService, model.fontKey)
-            renderLyricsShareBitmap(model, artwork, importedTypeface)
+            val artwork = loadArtworkBitmap(model.artworkLocator, model.artworkCacheKey, model.template)
+            try {
+                val importedTypeface = resolveAndroidLyricsShareTypeface(fontLibraryPlatformService, model.fontKey)
+                renderLyricsShareBitmap(model, artwork, importedTypeface)
+            } finally {
+                artwork?.recycle()
+            }
         }
     }
 
@@ -263,7 +286,20 @@ class AndroidLyricsSharePlatformService(
         )
     }
 
-    private suspend fun loadArtworkBitmap(locator: String?, artworkCacheKey: String?): Bitmap? {
+    private suspend fun loadArtworkBitmap(
+        locator: String?,
+        artworkCacheKey: String?,
+        template: LyricsShareTemplate,
+    ): Bitmap? {
+        if (template == LyricsShareTemplate.ARTWORK_TINT) {
+            val decoded = runCatching {
+                val normalized = normalizedArtworkCacheLocator(locator) ?: return@runCatching null
+                val target = resolveAndroidLyricsShareArtworkTarget(normalized, artworkCacheKey).orEmpty()
+                if (target.isBlank()) return@runCatching null
+                decodeStrictAndroidLyricsShareArtwork(target)
+            }.getOrNull()
+            return decoded ?: loadBundledDefaultCoverBitmap()
+        }
         val artworkBitmap = runCatching {
             val normalized = normalizedArtworkCacheLocator(locator) ?: return@runCatching null
             val target = resolveAndroidLyricsShareArtworkTarget(normalized, artworkCacheKey).orEmpty()
@@ -279,6 +315,49 @@ class AndroidLyricsSharePlatformService(
             }
         }.getOrNull()
         return artworkBitmap ?: BitmapFactory.decodeResource(context.resources, android.R.drawable.ic_menu_gallery)
+    }
+
+    private fun decodeStrictAndroidLyricsShareArtwork(target: String): Bitmap? {
+        val bytes = when {
+            target.startsWith("http://", ignoreCase = true) || target.startsWith("https://", ignoreCase = true) ->
+                URL(target).openStream().use { it.readBytes() }
+
+            target.startsWith("file://", ignoreCase = true) -> {
+                val path = runCatching { File(URI(target)).absolutePath }.getOrElse { target.removePrefix("file://") }
+                File(path).takeIf { it.isFile }?.readBytes()
+            }
+
+            else -> File(target).takeIf { it.isFile }?.readBytes()
+        } ?: return null
+        if (bytes.isEmpty()) return null
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            decodeStrictAndroidBitmapApi28(bytes)
+        } else {
+            if (!isCompleteArtworkPayload(bytes)) return null
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+        }
+    }
+
+    @RequiresApi(Build.VERSION_CODES.P)
+    private fun decodeStrictAndroidBitmapApi28(bytes: ByteArray): Bitmap? {
+        // ImageDecoder rejects kIncompleteInput partial images by default unless an OnPartialImageListener overrides it.
+        return runCatching {
+            val source = ImageDecoder.createSource(ByteBuffer.wrap(bytes))
+            ImageDecoder.decodeBitmap(source) { decoder, _, _ ->
+                decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                decoder.isMutableRequired = false
+            }
+        }.getOrNull()
+    }
+
+    private suspend fun loadBundledDefaultCoverBitmap(): Bitmap? {
+        val bytes = runCatching {
+            getDrawableResourceBytes(
+                environment = getSystemResourceEnvironment(),
+                resource = Res.drawable.default_cover,
+            )
+        }.getOrNull() ?: return null
+        return BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
     }
 
     private suspend fun resolveAndroidLyricsShareArtworkTarget(
@@ -495,11 +574,12 @@ class AndroidLyricsSharePlatformService(
         importedTypeface: Typeface?,
     ): ByteArray {
         val width = LyricsShareArtworkTintSpec.LAYOUT_WIDTH_PX
-        val palette = model.artworkBackgroundPalette ?: sampleArtworkBackgroundPalette(artworkBitmap)
-        val backgroundPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = palette?.baseColorArgb ?: LyricsShareArtworkTintSpec.DEFAULT_BACKGROUND_ARGB
-        }
-        val placeholderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val preparedBackground = prepareAndroidLyricsShareBackground(
+            artworkBitmap = artworkBitmap,
+            overrideBaseColorArgb = model.artworkBackgroundPalette?.baseColorArgb,
+        )
+        return try {
+            val placeholderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = LyricsShareArtworkTintSpec.PLACEHOLDER_ARGB
         }
         val titlePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -559,186 +639,441 @@ class AndroidLyricsSharePlatformService(
         val height = contentHeight
             .coerceIn(LyricsShareArtworkTintSpec.LAYOUT_MIN_HEIGHT_PX, LyricsShareArtworkTintSpec.LAYOUT_MAX_HEIGHT_PX)
 
-        val bitmap = Bitmap.createBitmap(
-            LyricsShareArtworkTintSpec.IMAGE_WIDTH_PX,
-            height * LyricsShareArtworkTintSpec.OUTPUT_SCALE,
-            Bitmap.Config.ARGB_8888,
-        )
-        val canvas = Canvas(bitmap).apply {
-            scale(LyricsShareArtworkTintSpec.OUTPUT_SCALE.toFloat(), LyricsShareArtworkTintSpec.OUTPUT_SCALE.toFloat())
-        }
-        canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), backgroundPaint)
-        drawAndroidPlaybackPaletteBackground(
-            canvas = canvas,
-            width = width.toFloat(),
-            height = height.toFloat(),
-            palette = palette,
-        )
-
-        val artworkLeft = LyricsShareArtworkTintSpec.OUTER_PADDING_PX.toFloat()
-        val artworkTop = (LyricsShareArtworkTintSpec.OUTER_PADDING_PX + LyricsShareArtworkTintSpec.ARTWORK_TOP_GAP_PX).toFloat()
-        val artworkRect = RectF(
-            artworkLeft,
-            artworkTop,
-            artworkLeft + LyricsShareArtworkTintSpec.ARTWORK_SIZE_PX,
-            artworkTop + LyricsShareArtworkTintSpec.ARTWORK_SIZE_PX,
-        )
-        val artworkPath = Path().apply {
-            addRoundRect(
-                artworkRect,
-                LyricsShareArtworkTintSpec.ARTWORK_RADIUS_PX.toFloat(),
-                LyricsShareArtworkTintSpec.ARTWORK_RADIUS_PX.toFloat(),
-                Path.Direction.CW,
+            val outputWidthPx = LyricsShareArtworkTintSpec.IMAGE_WIDTH_PX
+            val outputHeightPx = height * LyricsShareArtworkTintSpec.OUTPUT_SCALE
+            val bitmap = Bitmap.createBitmap(
+                outputWidthPx,
+                outputHeightPx,
+                Bitmap.Config.ARGB_8888,
             )
-        }
-        canvas.save()
-        canvas.clipPath(artworkPath)
-        if (artworkBitmap != null) {
-            canvas.drawBitmap(artworkBitmap, null, artworkRect, Paint(Paint.ANTI_ALIAS_FLAG))
-        } else {
-            canvas.drawRoundRect(
-                artworkRect,
-                LyricsShareArtworkTintSpec.ARTWORK_RADIUS_PX.toFloat(),
-                LyricsShareArtworkTintSpec.ARTWORK_RADIUS_PX.toFloat(),
-                placeholderPaint,
-            )
-        }
-        canvas.restore()
+            try {
+                val canvas = Canvas(bitmap)
+                // Draw background in native 1:1 output pixels BEFORE applying OUTPUT_SCALE so
+                // AGSL fragCoord and the 128x128 dither tile stay 1:1 instead of being scaled 2x.
+                drawAndroidLyricsShareBlurredBackground(
+                    canvas = canvas,
+                    outputWidth = outputWidthPx.toFloat(),
+                    outputHeight = outputHeightPx.toFloat(),
+                    prepared = preparedBackground,
+                )
 
-        var cursorY = artworkRect.bottom + LyricsShareArtworkTintSpec.LYRICS_TOP_GAP_PX
-        canvas.save()
-        canvas.translate(artworkLeft, cursorY)
-        fittedLyrics.layout.draw(canvas)
-        canvas.restore()
-        cursorY += fittedLyrics.layout.height + LyricsShareArtworkTintSpec.FOOTER_TOP_GAP_PX
+                canvas.save()
+                canvas.scale(
+                    LyricsShareArtworkTintSpec.OUTPUT_SCALE.toFloat(),
+                    LyricsShareArtworkTintSpec.OUTPUT_SCALE.toFloat(),
+                )
+                val artworkLeft = LyricsShareArtworkTintSpec.OUTER_PADDING_PX.toFloat()
+                val artworkTop = (LyricsShareArtworkTintSpec.OUTER_PADDING_PX + LyricsShareArtworkTintSpec.ARTWORK_TOP_GAP_PX).toFloat()
+                val artworkRect = RectF(
+                    artworkLeft,
+                    artworkTop,
+                    artworkLeft + LyricsShareArtworkTintSpec.ARTWORK_SIZE_PX,
+                    artworkTop + LyricsShareArtworkTintSpec.ARTWORK_SIZE_PX,
+                )
+                val artworkPath = Path().apply {
+                    addRoundRect(
+                        artworkRect,
+                        LyricsShareArtworkTintSpec.ARTWORK_RADIUS_PX.toFloat(),
+                        LyricsShareArtworkTintSpec.ARTWORK_RADIUS_PX.toFloat(),
+                        Path.Direction.CW,
+                    )
+                }
+                canvas.save()
+                canvas.clipPath(artworkPath)
+                if (artworkBitmap != null) {
+                    canvas.drawBitmap(
+                        artworkBitmap,
+                        null,
+                        artworkRect,
+                        Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG),
+                    )
+                } else {
+                    canvas.drawRoundRect(
+                        artworkRect,
+                        LyricsShareArtworkTintSpec.ARTWORK_RADIUS_PX.toFloat(),
+                        LyricsShareArtworkTintSpec.ARTWORK_RADIUS_PX.toFloat(),
+                        placeholderPaint,
+                    )
+                }
+                canvas.restore()
 
-        canvas.save()
-        canvas.translate(artworkLeft, cursorY)
-        titleLayout.draw(canvas)
-        canvas.restore()
+                var cursorY = artworkRect.bottom + LyricsShareArtworkTintSpec.LYRICS_TOP_GAP_PX
+                canvas.save()
+                canvas.translate(artworkLeft, cursorY)
+                fittedLyrics.layout.draw(canvas)
+                canvas.restore()
+                cursorY += fittedLyrics.layout.height + LyricsShareArtworkTintSpec.FOOTER_TOP_GAP_PX
 
-        val brandText = LyricsShareCardSpec.BRAND_TEXT
-        val brandBaseline = height - LyricsShareArtworkTintSpec.OUTER_PADDING_PX.toFloat()
-        val brandX = width / 2f - brandPaint.measureText(brandText) / 2f
-        canvas.drawText(brandText, brandX, brandBaseline, brandPaint)
+                canvas.save()
+                canvas.translate(artworkLeft, cursorY)
+                titleLayout.draw(canvas)
+                canvas.restore()
 
-        return ByteArrayOutputStream().use { output ->
-            bitmap.compress(Bitmap.CompressFormat.PNG, 100, output)
-            output.toByteArray()
+                val brandText = LyricsShareCardSpec.BRAND_TEXT
+                val brandBaseline = height - LyricsShareArtworkTintSpec.OUTER_PADDING_PX.toFloat()
+                val brandX = width / 2f - brandPaint.measureText(brandText) / 2f
+                canvas.drawText(brandText, brandX, brandBaseline, brandPaint)
+                canvas.restore()
+
+                ByteArrayOutputStream().use { output ->
+                    bitmap.compress(Bitmap.CompressFormat.PNG, 100, output)
+                    output.toByteArray()
+                }
+            } finally {
+                bitmap.recycle()
+            }
+        } finally {
+            preparedBackground.recycle()
         }
     }
 }
 
-private fun drawAndroidPlaybackPaletteBackground(
-    canvas: Canvas,
-    width: Float,
-    height: Float,
-    palette: PlaybackArtworkBackgroundPalette?,
+private class PreparedAndroidLyricsShareBackground(
+    val spec: PlayerArtworkBackgroundSpec,
+    val blurredArgbBitmap: Bitmap?,
+    val blurredF16Bitmap: Bitmap?,
 ) {
-    val radius = max(width, height)
+    fun recycle() {
+        blurredArgbBitmap?.recycle()
+        blurredF16Bitmap?.recycle()
+    }
+}
+
+private fun prepareAndroidLyricsShareBackground(
+    artworkBitmap: Bitmap?,
+    overrideBaseColorArgb: Int?,
+): PreparedAndroidLyricsShareBackground {
+    if (artworkBitmap == null || artworkBitmap.width <= 0 || artworkBitmap.height <= 0) {
+        val spec = deriveLyricsShareArtworkBackgroundSpec(
+            sourcePixels = IntArray(0),
+            sourceWidth = 0,
+            sourceHeight = 0,
+            overrideBaseColorArgb = overrideBaseColorArgb,
+        )
+        return PreparedAndroidLyricsShareBackground(
+            spec = spec,
+            blurredArgbBitmap = null,
+            blurredF16Bitmap = null,
+        )
+    }
+
+    val longest = max(artworkBitmap.width, artworkBitmap.height)
+    val scale = if (longest <= ANDROID_LYRICS_SHARE_BLUR_SIZE_PX) {
+        1f
+    } else {
+        ANDROID_LYRICS_SHARE_BLUR_SIZE_PX.toFloat() / longest.toFloat()
+    }
+    val targetWidth = (artworkBitmap.width * scale).roundToInt().coerceAtLeast(1)
+    val targetHeight = (artworkBitmap.height * scale).roundToInt().coerceAtLeast(1)
+    val scaledBitmap = Bitmap.createBitmap(targetWidth, targetHeight, Bitmap.Config.ARGB_8888)
+    return try {
+        val scaleCanvas = Canvas(scaledBitmap)
+        scaleCanvas.drawBitmap(
+            artworkBitmap,
+            null,
+            RectF(0f, 0f, targetWidth.toFloat(), targetHeight.toFloat()),
+            Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG),
+        )
+        val pixelCount = targetWidth * targetHeight
+        val sourcePixels = IntArray(pixelCount)
+        scaledBitmap.getPixels(sourcePixels, 0, targetWidth, 0, 0, targetWidth, targetHeight)
+
+        val radius = resolveArtworkBlurRadius(targetWidth, targetHeight)
+        val blurredFloatRgba = blurArgbPixelsClampToEdgeFloat(sourcePixels, targetWidth, targetHeight, radius)
+        val blurredArgbPixels = premultipliedFloatRgbaToStraightArgb(blurredFloatRgba, pixelCount)
+        val spec = deriveLyricsShareArtworkBackgroundSpec(
+            sourcePixels = sourcePixels,
+            sourceWidth = targetWidth,
+            sourceHeight = targetHeight,
+            blurredPixels = blurredArgbPixels,
+            blurredWidth = targetWidth,
+            blurredHeight = targetHeight,
+            overrideBaseColorArgb = overrideBaseColorArgb,
+        )
+        val f16Bitmap = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            createAndroidLyricsShareRgbaF16BitmapOrNull(blurredFloatRgba, targetWidth, targetHeight)
+        } else {
+            null
+        }
+        val argbBitmap = Bitmap.createBitmap(
+            blurredArgbPixels,
+            targetWidth,
+            targetHeight,
+            Bitmap.Config.ARGB_8888,
+        )
+        PreparedAndroidLyricsShareBackground(
+            spec = spec,
+            blurredArgbBitmap = argbBitmap,
+            blurredF16Bitmap = f16Bitmap,
+        )
+    } finally {
+        scaledBitmap.recycle()
+    }
+}
+
+@RequiresApi(Build.VERSION_CODES.O)
+@SuppressLint("HalfFloat")
+private fun createAndroidLyricsShareRgbaF16BitmapOrNull(
+    premultipliedRgba: FloatArray,
+    width: Int,
+    height: Int,
+): Bitmap? {
+    return runCatching {
+        val pixelCount = width * height
+        val buffer = ByteBuffer.allocateDirect(pixelCount * 8).order(ByteOrder.nativeOrder())
+        var fIdx = 0
+        for (i in 0 until pixelCount) {
+            val a = premultipliedRgba[fIdx + 3].coerceIn(0f, 1f)
+            val r = premultipliedRgba[fIdx].coerceIn(0f, a)
+            val g = premultipliedRgba[fIdx + 1].coerceIn(0f, a)
+            val b = premultipliedRgba[fIdx + 2].coerceIn(0f, a)
+            buffer.putShort(Half.toHalf(r))
+            buffer.putShort(Half.toHalf(g))
+            buffer.putShort(Half.toHalf(b))
+            buffer.putShort(Half.toHalf(a))
+            fIdx += 4
+        }
+        buffer.rewind()
+        val bitmap = Bitmap.createBitmap(
+            width,
+            height,
+            Bitmap.Config.RGBA_F16,
+            true,
+            ColorSpace.get(ColorSpace.Named.SRGB),
+        )
+        bitmap.copyPixelsFromBuffer(buffer)
+        bitmap
+    }.getOrNull()
+}
+
+private fun drawAndroidLyricsShareBlurredBackground(
+    canvas: Canvas,
+    outputWidth: Float,
+    outputHeight: Float,
+    prepared: PreparedAndroidLyricsShareBackground,
+) {
+    val spec = prepared.spec
+    val agslBitmap = prepared.blurredF16Bitmap ?: prepared.blurredArgbBitmap
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && agslBitmap != null) {
+        if (drawAndroidLyricsShareAgslSinglePass(canvas, outputWidth, outputHeight, agslBitmap, spec)) {
+            return
+        }
+    }
+
     canvas.drawRect(
         0f,
         0f,
-        width,
-        height,
-        Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            shader = RadialGradient(
-                width * 0.06f,
-                height * 0.72f,
-                radius * 0.82f,
-                intArrayOf(
-                    palette?.primaryColorArgb?.let { argbWithAlpha(it, 0.58f) } ?: 0x00000000,
-                    0x00000000,
-                ),
+        outputWidth,
+        outputHeight,
+        Paint(Paint.ANTI_ALIAS_FLAG).apply { color = spec.baseColorArgb },
+    )
+    val blurredBitmap = prepared.blurredArgbBitmap
+    if (blurredBitmap != null) {
+        val imgW = blurredBitmap.width.toFloat()
+        val imgH = blurredBitmap.height.toFloat()
+        if (imgW > 0f && imgH > 0f) {
+            val totalScale = max(outputWidth / imgW, outputHeight / imgH) * ANDROID_LYRICS_SHARE_ARTWORK_SCALE
+            val scaledW = imgW * totalScale
+            val scaledH = imgH * totalScale
+            val left = (outputWidth - scaledW) * 0.5f
+            val top = (outputHeight - scaledH) * 0.5f
+            canvas.drawBitmap(
+                blurredBitmap,
                 null,
-                Shader.TileMode.CLAMP,
+                RectF(left, top, left + scaledW, top + scaledH),
+                Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG).apply {
+                    alpha = (spec.coverAlpha * 255f).roundToInt().coerceIn(0, 255)
+                },
             )
+        }
+    } else {
+        val radius = max(outputWidth, outputHeight)
+        canvas.drawRect(
+            0f,
+            0f,
+            outputWidth,
+            outputHeight,
+            Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                shader = RadialGradient(
+                    outputWidth * 0.16f,
+                    outputHeight * 0.70f,
+                    radius * 0.80f,
+                    intArrayOf(argbWithAlpha(spec.fallbackPrimaryArgb, 0.42f), 0x00000000),
+                    null,
+                    Shader.TileMode.CLAMP,
+                )
+            },
+        )
+        canvas.drawRect(
+            0f,
+            0f,
+            outputWidth,
+            outputHeight,
+            Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                shader = RadialGradient(
+                    outputWidth * 0.88f,
+                    outputHeight * 0.22f,
+                    radius * 0.72f,
+                    intArrayOf(argbWithAlpha(spec.fallbackSecondaryArgb, 0.34f), 0x00000000),
+                    null,
+                    Shader.TileMode.CLAMP,
+                )
+            },
+        )
+    }
+
+    canvas.drawRect(
+        0f,
+        0f,
+        outputWidth,
+        outputHeight,
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = argbWithAlpha(0xFF000000.toInt(), spec.uniformScrimAlpha)
         },
     )
+    val upperMid = spec.topScrimAlpha + (spec.middleScrimAlpha - spec.topScrimAlpha) * 0.56f
+    val smoothMid = spec.middleScrimAlpha + (spec.bottomScrimAlpha - spec.middleScrimAlpha) * 0.06f
+    val lowerMid = spec.middleScrimAlpha + (spec.bottomScrimAlpha - spec.middleScrimAlpha) * 0.52f
     canvas.drawRect(
         0f,
         0f,
-        width,
-        height,
-        Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            shader = RadialGradient(
-                width * 0.98f,
-                height * 0.16f,
-                radius * 0.76f,
-                intArrayOf(
-                    palette?.secondaryColorArgb?.let { argbWithAlpha(it, 0.48f) } ?: 0x00000000,
-                    0x00000000,
-                ),
-                null,
-                Shader.TileMode.CLAMP,
-            )
-        },
-    )
-    canvas.drawRect(
-        0f,
-        0f,
-        width,
-        height,
-        Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            shader = RadialGradient(
-                width * 0.52f,
-                height * 0.48f,
-                radius * 0.64f,
-                intArrayOf(
-                    palette?.tertiaryColorArgb?.let { argbWithAlpha(it, 0.36f) } ?: 0x00000000,
-                    0x00000000,
-                ),
-                null,
-                Shader.TileMode.CLAMP,
-            )
-        },
-    )
-    canvas.drawRect(
-        0f,
-        0f,
-        width,
-        height,
-        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        outputWidth,
+        outputHeight,
+        Paint(Paint.ANTI_ALIAS_FLAG or Paint.DITHER_FLAG).apply {
+            isDither = true
             shader = LinearGradient(
                 0f,
                 0f,
-                width,
-                height,
+                0f,
+                outputHeight,
                 intArrayOf(
-                    0x00000000,
-                    palette?.secondaryColorArgb?.let { argbWithAlpha(it, 0.24f) } ?: 0x00000000,
-                    0x00000000,
+                    argbWithAlpha(0xFF000000.toInt(), spec.topScrimAlpha),
+                    argbWithAlpha(0xFF000000.toInt(), upperMid),
+                    argbWithAlpha(0xFF000000.toInt(), smoothMid),
+                    argbWithAlpha(0xFF000000.toInt(), lowerMid),
+                    argbWithAlpha(0xFF000000.toInt(), spec.bottomScrimAlpha),
                 ),
-                floatArrayOf(0f, 0.5f, 1f),
+                floatArrayOf(0.0f, 0.28f, 0.52f, 0.76f, 1.0f),
                 Shader.TileMode.CLAMP,
             )
         },
     )
-    canvas.drawRect(
-        0f,
-        0f,
-        width,
-        height,
-        Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = argbWithAlpha(0xFF000000.toInt(), 0.32f)
-        },
+
+    // Apply 1:1 physical-pixel micro-dither tile on the unscaled output bitmap.
+    val tileSize = PLAYBACK_BACKGROUND_DITHER_TILE_SIZE
+    val ditherTile = Bitmap.createBitmap(
+        generatePlaybackBackgroundDitherTilePixels(tileSize),
+        tileSize,
+        tileSize,
+        Bitmap.Config.ARGB_8888,
     )
+    try {
+        canvas.drawRect(
+            0f,
+            0f,
+            outputWidth,
+            outputHeight,
+            Paint().apply {
+                shader = BitmapShader(ditherTile, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT)
+            },
+        )
+    } finally {
+        ditherTile.recycle()
+    }
 }
 
-private fun sampleArtworkBackgroundPalette(artworkBitmap: Bitmap?): PlaybackArtworkBackgroundPalette? {
-    if (artworkBitmap == null) return null
-    val stepX = max(1, artworkBitmap.width / 24)
-    val stepY = max(1, artworkBitmap.height / 24)
-    return derivePlaybackArtworkBackgroundPalette(
-        buildList {
-            for (y in 0 until artworkBitmap.height step stepY) {
-                for (x in 0 until artworkBitmap.width step stepX) {
-                    add(artworkBitmap.getPixel(x, y))
-                }
-            }
-        },
-    )
+@RequiresApi(Build.VERSION_CODES.TIRAMISU)
+private fun drawAndroidLyricsShareAgslSinglePass(
+    canvas: Canvas,
+    outputWidth: Float,
+    outputHeight: Float,
+    sourceBitmap: Bitmap,
+    spec: PlayerArtworkBackgroundSpec,
+): Boolean {
+    return runCatching {
+        val imgW = sourceBitmap.width.toFloat()
+        val imgH = sourceBitmap.height.toFloat()
+        if (imgW <= 0f || imgH <= 0f || outputWidth <= 0f || outputHeight <= 0f) return@runCatching false
+
+        val totalScale = max(outputWidth / imgW, outputHeight / imgH) * ANDROID_LYRICS_SHARE_ARTWORK_SCALE
+        val tx = (outputWidth - imgW * totalScale) * 0.5f
+        val ty = (outputHeight - imgH * totalScale) * 0.5f
+        val matrix = Matrix().apply {
+            setScale(totalScale, totalScale)
+            postTranslate(tx, ty)
+        }
+        val coverShader = BitmapShader(sourceBitmap, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP).apply {
+            filterMode = BitmapShader.FILTER_MODE_LINEAR
+            setLocalMatrix(matrix)
+        }
+        val shader = RuntimeShader(ANDROID_LYRICS_SHARE_SINGLE_PASS_AGSL)
+        shader.setInputShader("cover", coverShader)
+        shader.setFloatUniform("uHeight", outputHeight)
+        shader.setFloatUniform("uBaseR", ((spec.baseColorArgb ushr 16) and 0xFF) / 255f)
+        shader.setFloatUniform("uBaseG", ((spec.baseColorArgb ushr 8) and 0xFF) / 255f)
+        shader.setFloatUniform("uBaseB", (spec.baseColorArgb and 0xFF) / 255f)
+        shader.setFloatUniform("uCoverAlpha", spec.coverAlpha)
+        shader.setFloatUniform("uUniformScrim", spec.uniformScrimAlpha)
+        shader.setFloatUniform("uTopScrim", spec.topScrimAlpha)
+        shader.setFloatUniform("uMiddleScrim", spec.middleScrimAlpha)
+        shader.setFloatUniform("uBottomScrim", spec.bottomScrimAlpha)
+
+        canvas.drawRect(
+            0f,
+            0f,
+            outputWidth,
+            outputHeight,
+            Paint().apply { this.shader = shader },
+        )
+        true
+    }.getOrDefault(false)
 }
+
+private const val ANDROID_LYRICS_SHARE_BLUR_SIZE_PX = 192
+private const val ANDROID_LYRICS_SHARE_ARTWORK_SCALE = 1.08f
+private const val ANDROID_LYRICS_SHARE_SINGLE_PASS_AGSL = """
+uniform shader cover;
+uniform float uHeight;
+uniform float uBaseR;
+uniform float uBaseG;
+uniform float uBaseB;
+uniform float uCoverAlpha;
+uniform float uUniformScrim;
+uniform float uTopScrim;
+uniform float uMiddleScrim;
+uniform float uBottomScrim;
+
+half4 main(float2 fragCoord) {
+    half4 c = cover.eval(fragCoord);
+    float3 baseRgb = float3(uBaseR, uBaseG, uBaseB);
+    float effAlpha = clamp(uCoverAlpha * float(c.a), 0.0, 1.0);
+    float3 rgb = baseRgb * (1.0 - effAlpha) + float3(c.rgb) * uCoverAlpha;
+
+    rgb *= (1.0 - uUniformScrim);
+
+    float y = clamp(fragCoord.y / max(uHeight, 1.0), 0.0, 1.0);
+    float upperMid = uTopScrim + (uMiddleScrim - uTopScrim) * 0.56;
+    float smoothMid = uMiddleScrim + (uBottomScrim - uMiddleScrim) * 0.06;
+    float lowerMid = uMiddleScrim + (uBottomScrim - uMiddleScrim) * 0.52;
+    float vScrim;
+    if (y <= 0.28) {
+        vScrim = mix(uTopScrim, upperMid, y / 0.28);
+    } else if (y <= 0.52) {
+        vScrim = mix(upperMid, smoothMid, (y - 0.28) / 0.24);
+    } else if (y <= 0.76) {
+        vScrim = mix(smoothMid, lowerMid, (y - 0.52) / 0.24);
+    } else {
+        vScrim = mix(lowerMid, uBottomScrim, (y - 0.76) / 0.24);
+    }
+    rgb *= (1.0 - vScrim);
+
+    float n1 = fract(52.9829189 * fract(dot(fragCoord, float2(0.06711056, 0.00583715))));
+    float n2 = fract(52.9829189 * fract(dot(fragCoord.yx, float2(0.06711056, 0.00583715)) + 0.3719));
+    float tri = (n1 - n2) / 255.0;
+    rgb = clamp(rgb + float3(tri), 0.0, 1.0);
+    return half4(half3(rgb), half(1.0));
+}
+"""
 
 private data class AndroidFittedLyricsLayout(
     val layout: StaticLayout,

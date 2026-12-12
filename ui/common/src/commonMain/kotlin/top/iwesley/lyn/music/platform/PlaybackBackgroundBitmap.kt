@@ -12,12 +12,14 @@ sealed interface PreparedPlaybackBackgroundState {
         val blurredBitmap: ImageBitmap,
         val spec: PlayerArtworkBackgroundSpec,
         val nativeHandle: Any? = null,
+        val lyricsShareSpec: PlayerArtworkBackgroundSpec = spec,
     ) : PreparedPlaybackBackgroundState
 
     data class Fallback(
         val blurredBitmap: ImageBitmap?,
         val spec: PlayerArtworkBackgroundSpec,
         val nativeHandle: Any? = null,
+        val lyricsShareSpec: PlayerArtworkBackgroundSpec = spec,
     ) : PreparedPlaybackBackgroundState
 }
 

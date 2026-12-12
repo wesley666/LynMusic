@@ -15,6 +15,7 @@ import javax.imageio.ImageIO
 import kotlin.math.roundToInt
 import org.jetbrains.skia.Bitmap
 import org.jetbrains.skia.Canvas
+import org.jetbrains.skia.EncodedOrigin
 import org.jetbrains.skia.Image
 import org.jetbrains.skia.Paint
 import org.jetbrains.skia.Rect
@@ -42,6 +43,7 @@ import top.iwesley.lyn.music.platform.drawPreparedPlaybackBackgroundWithFallback
 import top.iwesley.lyn.music.platform.drawSkiaSinglePassComposite
 import top.iwesley.lyn.music.platform.loadJvmArtworkBytes
 import top.iwesley.lyn.music.platform.loadJvmArtworkBytesOrNull
+import top.iwesley.lyn.music.platform.orientSkiaImageByEncodedOrigin
 import top.iwesley.lyn.music.platform.prepareJvmBackgroundEntryFromBytes
 
 class PlaybackBackgroundCacheTest {
@@ -135,6 +137,55 @@ class PlaybackBackgroundCacheTest {
             ),
         )
         assertTrue(wcagContrastRatio(compositeOverOpaque(0xFFFFFFFF.toInt(), 0.88f, bgTop), bgTop) >= 4.5f)
+    }
+
+    @Test
+    fun `prepareJvmBackgroundEntryFromBytes returns null on valid header PNG with corrupt IDAT pixel data`() {
+        val validPng = createSolidPngBytes(width = 128, height = 128, rgb = 0x3399CC)
+        val idatMarker = "IDAT".encodeToByteArray()
+        val idatIndex = (0..(validPng.size - idatMarker.size)).first { offset ->
+            idatMarker.indices.all { j -> validPng[offset + j] == idatMarker[j] }
+        }
+        val corruptPng = validPng.copyOf()
+        for (i in idatIndex + 4 until minOf(corruptPng.size - 16, idatIndex + 48)) {
+            corruptPng[i] = (corruptPng[i].toInt() xor 0xFF).toByte()
+        }
+
+        assertNull(prepareJvmBackgroundEntryFromBytes(corruptPng, maxSizePx = ArtworkDecodeSize.BackgroundBlur))
+    }
+
+    @Test
+    fun `orientSkiaImageByEncodedOrigin rotates and swaps dimensions without re-decoding`() {
+        // 4x2 source: top-left pixel (0,0) = Red, rest = Blue.
+        val sourceImage = Bitmap().use { bmp ->
+            assertTrue(bmp.allocN32Pixels(4, 2))
+            Canvas(bmp).use { canvas ->
+                canvas.clear(0xFF0000FF.toInt())
+                Paint().apply { color = 0xFFFF0000.toInt() }.use { red ->
+                    canvas.drawRect(Rect.makeXYWH(0f, 0f, 1f, 1f), red)
+                }
+            }
+            bmp.setImmutable()
+            Image.makeFromBitmap(bmp)
+        }
+        sourceImage.use { raw ->
+            // RIGHT_TOP (90 CW): 4x2 -> 2x4, (0,0) moves to top-right (1,0).
+            orientSkiaImageByEncodedOrigin(raw, EncodedOrigin.RIGHT_TOP).use { rotated ->
+                assertEquals(2, rotated.width)
+                assertEquals(4, rotated.height)
+                val map = rotated.toComposeImageBitmap().toPixelMap()
+                assertTrue(map[1, 0].red > 0.9f && map[1, 0].blue < 0.1f)
+                assertTrue(map[0, 0].blue > 0.9f)
+            }
+            // LEFT_BOTTOM (270 CW / 90 CCW): 4x2 -> 2x4, (0,0) moves to bottom-left (0,3).
+            orientSkiaImageByEncodedOrigin(raw, EncodedOrigin.LEFT_BOTTOM).use { rotated ->
+                assertEquals(2, rotated.width)
+                assertEquals(4, rotated.height)
+                val map = rotated.toComposeImageBitmap().toPixelMap()
+                assertTrue(map[0, 3].red > 0.9f && map[0, 3].blue < 0.1f)
+                assertTrue(map[0, 0].blue > 0.9f)
+            }
+        }
     }
 
     @Test

@@ -11,8 +11,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.jetbrains.skia.Bitmap
 import org.jetbrains.skia.Canvas
+import org.jetbrains.skia.Codec
 import org.jetbrains.skia.ColorAlphaType
 import org.jetbrains.skia.ColorType
+import org.jetbrains.skia.Data
+import org.jetbrains.skia.EncodedOrigin
 import org.jetbrains.skia.FilterTileMode
 import org.jetbrains.skia.Image
 import org.jetbrains.skia.ImageFilter
@@ -22,8 +25,10 @@ import org.jetbrains.skia.Rect
 import org.jetbrains.skia.SamplingMode
 import org.jetbrains.skia.Surface
 import top.iwesley.lyn.music.core.model.DEFAULT_ARTWORK_BLUR_RADIUS_FRACTION
+import top.iwesley.lyn.music.core.model.DEFAULT_LYRICS_SHARE_ARTWORK_BACKGROUND_SPEC
 import top.iwesley.lyn.music.core.model.DEFAULT_PLAYER_ARTWORK_BACKGROUND_SPEC
 import top.iwesley.lyn.music.core.model.blurArgbPixelsClampToEdge
+import top.iwesley.lyn.music.core.model.deriveLyricsShareArtworkBackgroundSpec
 import top.iwesley.lyn.music.core.model.derivePlayerArtworkBackgroundSpec
 import top.iwesley.lyn.music.core.model.resolveArtworkBlurRadius
 import top.iwesley.lyn.music.rememberLynArtworkModel
@@ -47,6 +52,7 @@ actual fun rememberPreparedPlaybackBackground(
         return PreparedPlaybackBackgroundState.Fallback(
             blurredBitmap = null,
             spec = DEFAULT_PLAYER_ARTWORK_BACKGROUND_SPEC,
+            lyricsShareSpec = DEFAULT_LYRICS_SHARE_ARTWORK_BACKGROUND_SPEC,
         )
     }
     val hasLocator = !locator.isNullOrBlank()
@@ -83,6 +89,7 @@ actual fun rememberPreparedPlaybackBackgroundForResolvedTarget(
         return PreparedPlaybackBackgroundState.Fallback(
             blurredBitmap = null,
             spec = DEFAULT_PLAYER_ARTWORK_BACKGROUND_SPEC,
+            lyricsShareSpec = DEFAULT_LYRICS_SHARE_ARTWORK_BACKGROUND_SPEC,
         )
     }
     val normalizedTarget = target?.trim()?.takeIf { it.isNotEmpty() }
@@ -102,6 +109,7 @@ actual fun rememberPreparedPlaybackBackgroundForResolvedTarget(
                 blurredBitmap = cached.blurredBitmap,
                 spec = cached.spec,
                 nativeHandle = cached.nativeHandle,
+                lyricsShareSpec = cached.lyricsShareSpec,
             )
         } ?: PreparedPlaybackBackgroundState.Loading
     }
@@ -126,6 +134,7 @@ actual fun rememberPreparedPlaybackBackgroundForResolvedTarget(
                 blurredBitmap = cached.blurredBitmap,
                 spec = cached.spec,
                 nativeHandle = cached.nativeHandle,
+                lyricsShareSpec = cached.lyricsShareSpec,
             )
             return@produceState
         }
@@ -141,6 +150,7 @@ actual fun rememberPreparedPlaybackBackgroundForResolvedTarget(
                 blurredBitmap = prepared.blurredBitmap,
                 spec = prepared.spec,
                 nativeHandle = prepared.nativeHandle,
+                lyricsShareSpec = prepared.lyricsShareSpec,
             )
         } else {
             value = resolveJvmDefaultPlaybackBackground()
@@ -161,6 +171,7 @@ private suspend fun resolveJvmDefaultPlaybackBackground(): PreparedPlaybackBackg
             blurredBitmap = entry?.blurredBitmap,
             spec = entry?.spec ?: DEFAULT_PLAYER_ARTWORK_BACKGROUND_SPEC,
             nativeHandle = entry?.nativeHandle,
+            lyricsShareSpec = entry?.lyricsShareSpec ?: DEFAULT_LYRICS_SHARE_ARTWORK_BACKGROUND_SPEC,
         )
     }
 }
@@ -182,88 +193,197 @@ internal fun prepareJvmBackgroundEntryFromBytes(
     bytes: ByteArray,
     maxSizePx: Int = JVM_PLAYBACK_BACKGROUND_BLUR_SIZE_PX,
 ): PreparedPlaybackBackgroundEntry? {
-    return runCatching { prepareJvmNativeSkiaF16GaussianEntry(bytes, maxSizePx) }.getOrNull()
-        ?: runCatching { prepareJvmCpuFallbackEntry(bytes, maxSizePx) }.getOrNull()
+    val verifiedImage = decodeVerifiedJvmArtworkImageOrNull(bytes) ?: return null
+    return verifiedImage.use { sourceImage ->
+        runCatching { prepareJvmNativeSkiaF16GaussianEntry(sourceImage, maxSizePx) }.getOrNull()
+            ?: runCatching { prepareJvmCpuFallbackEntry(sourceImage, maxSizePx) }.getOrNull()
+    }
+}
+
+private fun decodeVerifiedJvmArtworkImageOrNull(bytes: ByteArray): Image? {
+    return runCatching {
+        Data.makeFromBytes(bytes).use { data ->
+            Codec.makeFromData(data).use { codec ->
+                val width = codec.width
+                val height = codec.height
+                if (width <= 0 || height <= 0) return null
+                Bitmap().use { bitmap ->
+                    if (!bitmap.allocN32Pixels(width, height)) return null
+                    // Codec.readPixels rejects incomplete/corrupt pixel streams (e.g. corrupt IDAT).
+                    codec.readPixels(bitmap)
+                    bitmap.setImmutable()
+                    val origin = codec.encodedOrigin
+                    if (origin == EncodedOrigin.TOP_LEFT || origin == EncodedOrigin.UNUSED) {
+                        Image.makeFromBitmap(bitmap)
+                    } else {
+                        Image.makeFromBitmap(bitmap).use { rawImage ->
+                            orientSkiaImageByEncodedOrigin(rawImage, origin)
+                        }
+                    }
+                }
+            }
+        }
+    }.getOrNull()
+}
+
+internal fun orientSkiaImageByEncodedOrigin(
+    image: Image,
+    origin: EncodedOrigin,
+): Image {
+    val w = image.width
+    val h = image.height
+    val swapsDimensions = when (origin) {
+        EncodedOrigin.LEFT_TOP,
+        EncodedOrigin.RIGHT_TOP,
+        EncodedOrigin.RIGHT_BOTTOM,
+        EncodedOrigin.LEFT_BOTTOM,
+        -> true
+
+        else -> false
+    }
+    val dstW = if (swapsDimensions) h else w
+    val dstH = if (swapsDimensions) w else h
+    return Surface.makeRasterN32Premul(dstW, dstH).use { surface ->
+        val canvas = surface.canvas
+        when (origin) {
+            EncodedOrigin.TOP_RIGHT -> {
+                canvas.translate(w.toFloat(), 0f)
+                canvas.scale(-1f, 1f)
+            }
+
+            EncodedOrigin.BOTTOM_RIGHT -> {
+                canvas.translate(w.toFloat(), h.toFloat())
+                canvas.scale(-1f, -1f)
+            }
+
+            EncodedOrigin.BOTTOM_LEFT -> {
+                canvas.translate(0f, h.toFloat())
+                canvas.scale(1f, -1f)
+            }
+
+            EncodedOrigin.LEFT_TOP -> {
+                canvas.rotate(90f)
+                canvas.scale(1f, -1f)
+            }
+
+            EncodedOrigin.RIGHT_TOP -> {
+                canvas.translate(h.toFloat(), 0f)
+                canvas.rotate(90f)
+            }
+
+            EncodedOrigin.RIGHT_BOTTOM -> {
+                canvas.translate(h.toFloat(), w.toFloat())
+                canvas.rotate(-90f)
+                canvas.scale(1f, -1f)
+            }
+
+            EncodedOrigin.LEFT_BOTTOM -> {
+                canvas.translate(0f, w.toFloat())
+                canvas.rotate(-90f)
+            }
+
+            EncodedOrigin.TOP_LEFT,
+            EncodedOrigin.UNUSED,
+            -> Unit
+        }
+        canvas.drawImage(image, 0f, 0f)
+        surface.makeImageSnapshot()
+    }
 }
 
 private fun prepareJvmNativeSkiaF16GaussianEntry(
-    bytes: ByteArray,
+    sourceImage: Image,
     maxSizePx: Int,
 ): PreparedPlaybackBackgroundEntry? {
     val maxSize = maxSizePx.coerceAtLeast(1)
-    return Image.makeFromEncoded(bytes).use { sourceImage ->
-        val srcWidth = sourceImage.width
-        val srcHeight = sourceImage.height
-        if (srcWidth <= 0 || srcHeight <= 0) return null
-        val longest = maxOf(srcWidth, srcHeight)
-        val scale = if (longest <= maxSize) 1f else maxSize.toFloat() / longest.toFloat()
-        val targetWidth = (srcWidth * scale).roundToInt().coerceAtLeast(1)
-        val targetHeight = (srcHeight * scale).roundToInt().coerceAtLeast(1)
+    val srcWidth = sourceImage.width
+    val srcHeight = sourceImage.height
+    if (srcWidth <= 0 || srcHeight <= 0) return null
+    val longest = maxOf(srcWidth, srcHeight)
+    val scale = if (longest <= maxSize) 1f else maxSize.toFloat() / longest.toFloat()
+    val targetWidth = (srcWidth * scale).roundToInt().coerceAtLeast(1)
+    val targetHeight = (srcHeight * scale).roundToInt().coerceAtLeast(1)
 
-        Bitmap().use { scaledBitmap ->
-            if (!scaledBitmap.allocN32Pixels(targetWidth, targetHeight)) return null
-            Canvas(scaledBitmap).use { canvas ->
-                canvas.drawImageRect(
-                    image = sourceImage,
-                    src = Rect.makeWH(srcWidth.toFloat(), srcHeight.toFloat()),
-                    dst = Rect.makeWH(targetWidth.toFloat(), targetHeight.toFloat()),
-                    samplingMode = SamplingMode.MITCHELL,
-                    paint = null,
-                    strict = true,
-                )
-            }
-            Image.makeFromBitmap(scaledBitmap).use { scaledImage ->
-                val sourcePixels = extractArgbPixelsFromSkiaImage(scaledImage, targetWidth, targetHeight)
-                val sigma = (maxOf(targetWidth, targetHeight) * DEFAULT_ARTWORK_BLUR_RADIUS_FRACTION)
-                    .coerceIn(4f, 32f)
-                val f16Info = ImageInfo(targetWidth, targetHeight, ColorType.RGBA_F16, ColorAlphaType.PREMUL)
-                val f16Image = Surface.makeRaster(f16Info).use { f16Surface ->
-                    ImageFilter.makeBlur(sigma, sigma, FilterTileMode.CLAMP).use { blurFilter ->
-                        Paint().use { paint ->
-                            paint.imageFilter = blurFilter
-                            f16Surface.canvas.drawImage(scaledImage, 0f, 0f, paint)
-                        }
+    return Bitmap().use { scaledBitmap ->
+        if (!scaledBitmap.allocN32Pixels(targetWidth, targetHeight)) return null
+        Canvas(scaledBitmap).use { canvas ->
+            canvas.drawImageRect(
+                image = sourceImage,
+                src = Rect.makeWH(srcWidth.toFloat(), srcHeight.toFloat()),
+                dst = Rect.makeWH(targetWidth.toFloat(), targetHeight.toFloat()),
+                samplingMode = SamplingMode.MITCHELL,
+                paint = null,
+                strict = true,
+            )
+        }
+        Image.makeFromBitmap(scaledBitmap).use { scaledImage ->
+            val sourcePixels = extractArgbPixelsFromSkiaImage(scaledImage, targetWidth, targetHeight)
+            val sigma = (maxOf(targetWidth, targetHeight) * DEFAULT_ARTWORK_BLUR_RADIUS_FRACTION)
+                .coerceIn(4f, 32f)
+            val f16Info = ImageInfo(targetWidth, targetHeight, ColorType.RGBA_F16, ColorAlphaType.PREMUL)
+            val f16Image = Surface.makeRaster(f16Info).use { f16Surface ->
+                ImageFilter.makeBlur(sigma, sigma, FilterTileMode.CLAMP).use { blurFilter ->
+                    Paint().use { paint ->
+                        paint.imageFilter = blurFilter
+                        f16Surface.canvas.drawImage(scaledImage, 0f, 0f, paint)
                     }
-                    f16Surface.makeImageSnapshot()
                 }
-                val blurredComposeBitmap = f16Image.toComposeImageBitmap()
-                val blurredPixels = extractArgbPixelsFromComposeBitmap(
-                    blurredComposeBitmap,
-                    targetWidth,
-                    targetHeight,
-                )
-                val spec = derivePlayerArtworkBackgroundSpec(
-                    sourcePixels = sourcePixels,
-                    sourceWidth = targetWidth,
-                    sourceHeight = targetHeight,
-                    blurredPixels = blurredPixels,
-                    blurredWidth = targetWidth,
-                    blurredHeight = targetHeight,
-                )
-                PreparedPlaybackBackgroundEntry(
-                    blurredBitmap = blurredComposeBitmap,
-                    spec = spec,
-                    // Account for both the RGBA_F16 Skia Image (8 B/px) and the 32-bit Compose ImageBitmap copy (4 B/px).
-                    sizeBytes = targetWidth.toLong() * targetHeight.toLong() * 12L,
-                    nativeHandle = JvmFloatBlurredBackground(
-                        f16Image = f16Image,
-                        width = targetWidth,
-                        height = targetHeight,
-                    ),
-                )
+                f16Surface.makeImageSnapshot()
             }
+            val blurredComposeBitmap = f16Image.toComposeImageBitmap()
+            val blurredPixels = extractArgbPixelsFromComposeBitmap(
+                blurredComposeBitmap,
+                targetWidth,
+                targetHeight,
+            )
+            val spec = derivePlayerArtworkBackgroundSpec(
+                sourcePixels = sourcePixels,
+                sourceWidth = targetWidth,
+                sourceHeight = targetHeight,
+                blurredPixels = blurredPixels,
+                blurredWidth = targetWidth,
+                blurredHeight = targetHeight,
+            )
+            val lyricsShareSpec = deriveLyricsShareArtworkBackgroundSpec(
+                sourcePixels = sourcePixels,
+                sourceWidth = targetWidth,
+                sourceHeight = targetHeight,
+                blurredPixels = blurredPixels,
+                blurredWidth = targetWidth,
+                blurredHeight = targetHeight,
+            )
+            PreparedPlaybackBackgroundEntry(
+                blurredBitmap = blurredComposeBitmap,
+                spec = spec,
+                // Account for both the RGBA_F16 Skia Image (8 B/px) and the 32-bit Compose ImageBitmap copy (4 B/px).
+                sizeBytes = targetWidth.toLong() * targetHeight.toLong() * 12L,
+                nativeHandle = JvmFloatBlurredBackground(
+                    f16Image = f16Image,
+                    width = targetWidth,
+                    height = targetHeight,
+                ),
+                lyricsShareSpec = lyricsShareSpec,
+            )
         }
     }
 }
 
 private fun prepareJvmCpuFallbackEntry(
-    bytes: ByteArray,
+    sourceImage: Image,
     maxSizePx: Int,
 ): PreparedPlaybackBackgroundEntry? {
-    val (width, height, sourcePixels) = decodeJvmScaledArgbPixels(bytes, maxSizePx) ?: return null
+    val (width, height, sourcePixels) = decodeJvmScaledArgbPixels(sourceImage, maxSizePx) ?: return null
     val radius = resolveArtworkBlurRadius(width, height)
     val blurredPixels = blurArgbPixelsClampToEdge(sourcePixels, width, height, radius)
     val spec = derivePlayerArtworkBackgroundSpec(
+        sourcePixels = sourcePixels,
+        sourceWidth = width,
+        sourceHeight = height,
+        blurredPixels = blurredPixels,
+        blurredWidth = width,
+        blurredHeight = height,
+    )
+    val lyricsShareSpec = deriveLyricsShareArtworkBackgroundSpec(
         sourcePixels = sourcePixels,
         sourceWidth = width,
         sourceHeight = height,
@@ -276,36 +396,35 @@ private fun prepareJvmCpuFallbackEntry(
         blurredBitmap = blurredBitmap,
         spec = spec,
         sizeBytes = width.toLong() * height.toLong() * 4L,
+        lyricsShareSpec = lyricsShareSpec,
     )
 }
 
 private fun decodeJvmScaledArgbPixels(
-    bytes: ByteArray,
+    sourceImage: Image,
     maxSizePx: Int,
 ): Triple<Int, Int, IntArray>? {
     val maxSize = maxSizePx.coerceAtLeast(1)
-    return Image.makeFromEncoded(bytes).use { sourceImage ->
-        val srcWidth = sourceImage.width
-        val srcHeight = sourceImage.height
-        if (srcWidth <= 0 || srcHeight <= 0) return null
-        val longest = maxOf(srcWidth, srcHeight)
-        val scale = if (longest <= maxSize) 1f else maxSize.toFloat() / longest.toFloat()
-        val targetWidth = (srcWidth * scale).roundToInt().coerceAtLeast(1)
-        val targetHeight = (srcHeight * scale).roundToInt().coerceAtLeast(1)
-        Bitmap().use { scaledBitmap ->
-            if (!scaledBitmap.allocN32Pixels(targetWidth, targetHeight)) return null
-            Canvas(scaledBitmap).use { canvas ->
-                canvas.drawImageRect(
-                    sourceImage,
-                    Rect.makeWH(srcWidth.toFloat(), srcHeight.toFloat()),
-                    Rect.makeWH(targetWidth.toFloat(), targetHeight.toFloat()),
-                )
-            }
-            val pixels = Image.makeFromBitmap(scaledBitmap).use {
-                extractArgbPixelsFromSkiaImage(it, targetWidth, targetHeight)
-            }
-            Triple(targetWidth, targetHeight, pixels)
+    val srcWidth = sourceImage.width
+    val srcHeight = sourceImage.height
+    if (srcWidth <= 0 || srcHeight <= 0) return null
+    val longest = maxOf(srcWidth, srcHeight)
+    val scale = if (longest <= maxSize) 1f else maxSize.toFloat() / longest.toFloat()
+    val targetWidth = (srcWidth * scale).roundToInt().coerceAtLeast(1)
+    val targetHeight = (srcHeight * scale).roundToInt().coerceAtLeast(1)
+    return Bitmap().use { scaledBitmap ->
+        if (!scaledBitmap.allocN32Pixels(targetWidth, targetHeight)) return null
+        Canvas(scaledBitmap).use { canvas ->
+            canvas.drawImageRect(
+                sourceImage,
+                Rect.makeWH(srcWidth.toFloat(), srcHeight.toFloat()),
+                Rect.makeWH(targetWidth.toFloat(), targetHeight.toFloat()),
+            )
         }
+        val pixels = Image.makeFromBitmap(scaledBitmap).use {
+            extractArgbPixelsFromSkiaImage(it, targetWidth, targetHeight)
+        }
+        Triple(targetWidth, targetHeight, pixels)
     }
 }
 

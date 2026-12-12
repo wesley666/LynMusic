@@ -19,7 +19,12 @@ import javax.imageio.ImageIO
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.swing.Swing
 import kotlinx.coroutines.withContext
+import org.jetbrains.skia.Bitmap
+import org.jetbrains.skia.Codec
+import org.jetbrains.skia.Data
+import org.jetbrains.skia.EncodedOrigin
 import org.jetbrains.skia.Image
+import org.jetbrains.skia.Surface
 import top.iwesley.lyn.music.core.model.ArtworkCacheStore
 import top.iwesley.lyn.music.core.model.DEFAULT_LYRICS_SHARE_FONT_PREVIEW_TEXT
 import top.iwesley.lyn.music.core.model.isCompleteArtworkPayload
@@ -28,6 +33,7 @@ import top.iwesley.lyn.music.core.model.LyricsShareFontKind
 import top.iwesley.lyn.music.core.model.LyricsShareFontOption
 import top.iwesley.lyn.music.core.model.LyricsShareCardModel
 import top.iwesley.lyn.music.core.model.LyricsSharePlatformService
+import top.iwesley.lyn.music.core.model.LyricsShareTemplate
 import top.iwesley.lyn.music.core.model.resolveUiString
 import top.iwesley.lyn.music.core.model.LyricsShareSaveResult
 import top.iwesley.lyn.music.core.model.UnsupportedLyricsShareFontLibraryPlatformService
@@ -44,9 +50,17 @@ class JvmLyricsSharePlatformService(
 ) : LyricsSharePlatformService {
     override suspend fun buildPreview(model: LyricsShareCardModel): Result<ByteArray> = withContext(Dispatchers.IO) {
         runCatching {
-            val artwork = loadArtworkImage(model.artworkLocator, model.artworkCacheKey)
-            val importedFontPath = fontLibraryPlatformService.resolveImportedFontPath(model.fontKey.orEmpty()).getOrNull()
-            SkiaLyricsShareRenderer.render(model, artwork, importedFontPath)
+            val artwork = loadArtworkImage(
+                locator = model.artworkLocator,
+                artworkCacheKey = model.artworkCacheKey,
+                template = model.template,
+            )
+            try {
+                val importedFontPath = fontLibraryPlatformService.resolveImportedFontPath(model.fontKey.orEmpty()).getOrNull()
+                SkiaLyricsShareRenderer.render(model, artwork, importedFontPath)
+            } finally {
+                artwork?.close()
+            }
         }
     }
 
@@ -94,10 +108,21 @@ class JvmLyricsSharePlatformService(
         }
     }
 
-    private suspend fun loadArtworkImage(locator: String?, artworkCacheKey: String?): Image? {
+    private suspend fun loadArtworkImage(
+        locator: String?,
+        artworkCacheKey: String?,
+        template: LyricsShareTemplate,
+    ): Image? {
+        if (template != LyricsShareTemplate.ARTWORK_TINT) {
+            val artworkBytes = loadLyricsShareArtworkBytes(locator, artworkCacheKey)
+                ?: loadBundledDefaultCoverBytes()
+            return artworkBytes?.let(Image::makeFromEncoded)
+        }
         val artworkBytes = loadLyricsShareArtworkBytes(locator, artworkCacheKey)
-            ?: loadBundledDefaultCoverBytes()
-        return artworkBytes?.let(Image::makeFromEncoded)
+        if (artworkBytes != null) {
+            decodeVerifiedSkiaArtworkImageOrNull(artworkBytes)?.let { return it }
+        }
+        return loadBundledDefaultCoverBytes()?.let(::decodeVerifiedSkiaArtworkImageOrNull)
     }
 
     private suspend fun loadLyricsShareArtworkBytes(locator: String?, artworkCacheKey: String?): ByteArray? {
@@ -132,6 +157,97 @@ private suspend fun readJvmLyricsShareArtworkTargetBytes(target: String): ByteAr
             else -> Files.readAllBytes(Paths.get(target))
         }
     }.getOrNull()?.takeIf(::isCompleteArtworkPayload)
+}
+
+private fun decodeVerifiedSkiaArtworkImageOrNull(bytes: ByteArray): Image? {
+    return runCatching {
+        Data.makeFromBytes(bytes).use { data ->
+            Codec.makeFromData(data).use { codec ->
+                val width = codec.width
+                val height = codec.height
+                if (width <= 0 || height <= 0) return null
+                Bitmap().use { bitmap ->
+                    if (!bitmap.allocN32Pixels(width, height)) return null
+                    // Codec.readPixels throws on incomplete/corrupt pixel streams (e.g. truncated/corrupt IDAT).
+                    codec.readPixels(bitmap)
+                    bitmap.setImmutable()
+                    val origin = codec.encodedOrigin
+                    if (origin == EncodedOrigin.TOP_LEFT || origin == EncodedOrigin.UNUSED) {
+                        Image.makeFromBitmap(bitmap)
+                    } else {
+                        Image.makeFromBitmap(bitmap).use { rawImage ->
+                            orientSkiaLyricsShareImage(rawImage, origin)
+                        }
+                    }
+                }
+            }
+        }
+    }.getOrNull()
+}
+
+private fun orientSkiaLyricsShareImage(
+    image: Image,
+    origin: EncodedOrigin,
+): Image {
+    val w = image.width
+    val h = image.height
+    val swapsDimensions = when (origin) {
+        EncodedOrigin.LEFT_TOP,
+        EncodedOrigin.RIGHT_TOP,
+        EncodedOrigin.RIGHT_BOTTOM,
+        EncodedOrigin.LEFT_BOTTOM,
+        -> true
+
+        else -> false
+    }
+    val dstW = if (swapsDimensions) h else w
+    val dstH = if (swapsDimensions) w else h
+    return Surface.makeRasterN32Premul(dstW, dstH).use { surface ->
+        val canvas = surface.canvas
+        when (origin) {
+            EncodedOrigin.TOP_RIGHT -> {
+                canvas.translate(w.toFloat(), 0f)
+                canvas.scale(-1f, 1f)
+            }
+
+            EncodedOrigin.BOTTOM_RIGHT -> {
+                canvas.translate(w.toFloat(), h.toFloat())
+                canvas.scale(-1f, -1f)
+            }
+
+            EncodedOrigin.BOTTOM_LEFT -> {
+                canvas.translate(0f, h.toFloat())
+                canvas.scale(1f, -1f)
+            }
+
+            EncodedOrigin.LEFT_TOP -> {
+                canvas.rotate(90f)
+                canvas.scale(1f, -1f)
+            }
+
+            EncodedOrigin.RIGHT_TOP -> {
+                canvas.translate(h.toFloat(), 0f)
+                canvas.rotate(90f)
+            }
+
+            EncodedOrigin.RIGHT_BOTTOM -> {
+                canvas.translate(h.toFloat(), w.toFloat())
+                canvas.rotate(-90f)
+                canvas.scale(1f, -1f)
+            }
+
+            EncodedOrigin.LEFT_BOTTOM -> {
+                canvas.translate(0f, w.toFloat())
+                canvas.rotate(-90f)
+            }
+
+            EncodedOrigin.TOP_LEFT,
+            EncodedOrigin.UNUSED,
+            -> Unit
+        }
+        canvas.drawImage(image, 0f, 0f)
+        surface.makeImageSnapshot()
+    }
 }
 
 private fun shouldCacheLyricsShareArtwork(normalizedLocator: String): Boolean {

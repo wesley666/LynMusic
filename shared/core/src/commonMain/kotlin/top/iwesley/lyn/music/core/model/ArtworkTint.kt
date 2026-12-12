@@ -41,6 +41,16 @@ val DEFAULT_PLAYER_ARTWORK_BACKGROUND_SPEC = PlayerArtworkBackgroundSpec(
     fallbackSecondaryArgb = 0xFF1B1C20.toInt(),
 )
 
+val DEFAULT_LYRICS_SHARE_ARTWORK_BACKGROUND_SPEC = PlayerArtworkBackgroundSpec(
+    baseColorArgb = 0xFF141416.toInt(),
+    fallbackPrimaryArgb = 0xFF222328.toInt(),
+    fallbackSecondaryArgb = 0xFF1B1C20.toInt(),
+    uniformScrimAlpha = LYRICS_SHARE_BACKGROUND_BASE_UNIFORM_SCRIM_ALPHA,
+    topScrimAlpha = LYRICS_SHARE_BACKGROUND_BASE_TOP_SCRIM_ALPHA,
+    middleScrimAlpha = LYRICS_SHARE_BACKGROUND_BASE_MIDDLE_SCRIM_ALPHA,
+    bottomScrimAlpha = LYRICS_SHARE_BACKGROUND_BASE_BOTTOM_SCRIM_ALPHA,
+)
+
 /**
  * Derives a player background base color and monotonic readability scrim from
  * the cover artwork. Hue/saturation favor vivid pixels and the lower half while
@@ -57,8 +67,92 @@ fun derivePlayerArtworkBackgroundSpec(
     blurredWidth: Int = sourceWidth,
     blurredHeight: Int = sourceHeight,
 ): PlayerArtworkBackgroundSpec {
+    return deriveArtworkBackgroundSpecInternal(
+        sourcePixels = sourcePixels,
+        sourceWidth = sourceWidth,
+        sourceHeight = sourceHeight,
+        blurredPixels = blurredPixels,
+        blurredWidth = blurredWidth,
+        blurredHeight = blurredHeight,
+        overrideBaseColorArgb = null,
+        primaryTextAlpha = PLAYER_BACKGROUND_PRIMARY_TEXT_ALPHA,
+        minUniformScrimAlpha = PLAYER_BACKGROUND_BASE_UNIFORM_SCRIM_ALPHA,
+        minTopScrimAlpha = PLAYER_BACKGROUND_BASE_TOP_SCRIM_ALPHA,
+        minMiddleScrimAlpha = PLAYER_BACKGROUND_BASE_MIDDLE_SCRIM_ALPHA,
+        minBottomScrimAlpha = PLAYER_BACKGROUND_BASE_BOTTOM_SCRIM_ALPHA,
+        defaultSpec = DEFAULT_PLAYER_ARTWORK_BACKGROUND_SPEC,
+    )
+}
+
+/**
+ * Derives a lyrics-share card background specification using the same cover color
+ * extraction and blurred-pixel contrast solver, resolving the final [baseColorArgb]
+ * (honoring an optional [overrideBaseColorArgb]) BEFORE computing monotonic scrims
+ * for the card's 0xD9 (0.85) footer text and pure-white lyrics body.
+ */
+fun deriveLyricsShareArtworkBackgroundSpec(
+    sourcePixels: IntArray,
+    sourceWidth: Int,
+    sourceHeight: Int,
+    blurredPixels: IntArray = sourcePixels,
+    blurredWidth: Int = sourceWidth,
+    blurredHeight: Int = sourceHeight,
+    overrideBaseColorArgb: Int? = null,
+): PlayerArtworkBackgroundSpec {
+    return deriveArtworkBackgroundSpecInternal(
+        sourcePixels = sourcePixels,
+        sourceWidth = sourceWidth,
+        sourceHeight = sourceHeight,
+        blurredPixels = blurredPixels,
+        blurredWidth = blurredWidth,
+        blurredHeight = blurredHeight,
+        overrideBaseColorArgb = overrideBaseColorArgb,
+        primaryTextAlpha = LYRICS_SHARE_BACKGROUND_PRIMARY_TEXT_ALPHA,
+        minUniformScrimAlpha = LYRICS_SHARE_BACKGROUND_BASE_UNIFORM_SCRIM_ALPHA,
+        minTopScrimAlpha = LYRICS_SHARE_BACKGROUND_BASE_TOP_SCRIM_ALPHA,
+        minMiddleScrimAlpha = LYRICS_SHARE_BACKGROUND_BASE_MIDDLE_SCRIM_ALPHA,
+        minBottomScrimAlpha = LYRICS_SHARE_BACKGROUND_BASE_BOTTOM_SCRIM_ALPHA,
+        defaultSpec = DEFAULT_LYRICS_SHARE_ARTWORK_BACKGROUND_SPEC,
+    )
+}
+
+private fun deriveArtworkBackgroundSpecInternal(
+    sourcePixels: IntArray,
+    sourceWidth: Int,
+    sourceHeight: Int,
+    blurredPixels: IntArray,
+    blurredWidth: Int,
+    blurredHeight: Int,
+    overrideBaseColorArgb: Int?,
+    primaryTextAlpha: Float,
+    minUniformScrimAlpha: Float,
+    minTopScrimAlpha: Float,
+    minMiddleScrimAlpha: Float,
+    minBottomScrimAlpha: Float,
+    defaultSpec: PlayerArtworkBackgroundSpec,
+): PlayerArtworkBackgroundSpec {
+    val opaqueOverrideBase = overrideBaseColorArgb?.let { (0xFF shl 24) or (it and 0x00FFFFFF) }
     if (sourceWidth <= 0 || sourceHeight <= 0 || sourcePixels.size < sourceWidth * sourceHeight) {
-        return DEFAULT_PLAYER_ARTWORK_BACKGROUND_SPEC
+        if (opaqueOverrideBase == null) return defaultSpec
+        val scrim = solveAdaptiveMonotonicScrim(
+            pixels = intArrayOf(opaqueOverrideBase),
+            width = 1,
+            height = 1,
+            baseColorArgb = opaqueOverrideBase,
+            coverAlpha = 0f,
+            primaryTextAlpha = primaryTextAlpha,
+            minUniformScrimAlpha = minUniformScrimAlpha,
+            minTopScrimAlpha = minTopScrimAlpha,
+            minMiddleScrimAlpha = minMiddleScrimAlpha,
+            minBottomScrimAlpha = minBottomScrimAlpha,
+        )
+        return defaultSpec.copy(
+            baseColorArgb = opaqueOverrideBase,
+            uniformScrimAlpha = scrim.uniform,
+            topScrimAlpha = scrim.top,
+            middleScrimAlpha = scrim.middle,
+            bottomScrimAlpha = scrim.bottom,
+        )
     }
     val sampleGrid = if (sourceWidth == DEFAULT_ARTWORK_SAMPLE_GRID_SIZE &&
         sourceHeight == DEFAULT_ARTWORK_SAMPLE_GRID_SIZE &&
@@ -68,7 +162,7 @@ fun derivePlayerArtworkBackgroundSpec(
     } else {
         downsampleArgbPixels(sourcePixels, sourceWidth, sourceHeight, DEFAULT_ARTWORK_SAMPLE_GRID_SIZE)
     }
-    if (sampleGrid.isEmpty()) return DEFAULT_PLAYER_ARTWORK_BACKGROUND_SPEC
+    if (sampleGrid.isEmpty()) return defaultSpec
 
     val side = DEFAULT_ARTWORK_SAMPLE_GRID_SIZE
     var sumR = 0.0
@@ -106,7 +200,26 @@ fun derivePlayerArtworkBackgroundSpec(
         }
     }
     if (totalWeight <= 0.0 || brightnessWeight <= 0.0) {
-        return DEFAULT_PLAYER_ARTWORK_BACKGROUND_SPEC
+        if (opaqueOverrideBase == null) return defaultSpec
+        val scrim = solveAdaptiveMonotonicScrim(
+            pixels = intArrayOf(opaqueOverrideBase),
+            width = 1,
+            height = 1,
+            baseColorArgb = opaqueOverrideBase,
+            coverAlpha = 0f,
+            primaryTextAlpha = primaryTextAlpha,
+            minUniformScrimAlpha = minUniformScrimAlpha,
+            minTopScrimAlpha = minTopScrimAlpha,
+            minMiddleScrimAlpha = minMiddleScrimAlpha,
+            minBottomScrimAlpha = minBottomScrimAlpha,
+        )
+        return defaultSpec.copy(
+            baseColorArgb = opaqueOverrideBase,
+            uniformScrimAlpha = scrim.uniform,
+            topScrimAlpha = scrim.top,
+            middleScrimAlpha = scrim.middle,
+            bottomScrimAlpha = scrim.bottom,
+        )
     }
 
     val avgR = (sumR / totalWeight).toFloat().coerceIn(0f, 1f)
@@ -128,10 +241,11 @@ fun derivePlayerArtworkBackgroundSpec(
     }
     // Overall lightness ignores vividness so dark covers with a small bright logo stay dark.
     val rawBaseLightness = (0.10f + avgBrightness * 0.16f).coerceIn(0.10f, 0.24f)
-    val baseColorArgb = clampArgbRelativeLuminance(
+    val derivedBaseColorArgb = clampArgbRelativeLuminance(
         argb = hslToArgb(avgHsl[0], baseSaturation, rawBaseLightness),
         maxLuminance = PLAYER_BACKGROUND_BASE_MAX_LUMINANCE,
     )
+    val baseColorArgb = opaqueOverrideBase ?: derivedBaseColorArgb
     val fallbackPrimaryArgb = clampArgbRelativeLuminance(
         argb = hslToArgb(
             hue = avgHsl[0],
@@ -163,6 +277,11 @@ fun derivePlayerArtworkBackgroundSpec(
         height = evalHeight,
         baseColorArgb = baseColorArgb,
         coverAlpha = PLAYER_BACKGROUND_DEFAULT_COVER_ALPHA,
+        primaryTextAlpha = primaryTextAlpha,
+        minUniformScrimAlpha = minUniformScrimAlpha,
+        minTopScrimAlpha = minTopScrimAlpha,
+        minMiddleScrimAlpha = minMiddleScrimAlpha,
+        minBottomScrimAlpha = minBottomScrimAlpha,
     )
 
     return PlayerArtworkBackgroundSpec(
@@ -256,6 +375,11 @@ private fun solveAdaptiveMonotonicScrim(
     height: Int,
     baseColorArgb: Int,
     coverAlpha: Float,
+    primaryTextAlpha: Float,
+    minUniformScrimAlpha: Float,
+    minTopScrimAlpha: Float,
+    minMiddleScrimAlpha: Float,
+    minBottomScrimAlpha: Float,
 ): AdaptiveScrimAlphas {
     // Evaluate over a compact grid of blurred pixels (<= 32x32) while inspecting
     // every sampled pixel AFTER compositing over baseColorArgb so hue-dependent
@@ -297,22 +421,24 @@ private fun solveAdaptiveMonotonicScrim(
         y += stepY
     }
 
-    val uniform = PLAYER_BACKGROUND_BASE_UNIFORM_SCRIM_ALPHA
+    val uniform = minUniformScrimAlpha
     val upperAfterUniform = compositeOverOpaque(OPAQUE_BLACK_ARGB, uniform, upperWorstAfterCover)
     val lowerAfterUniform = compositeOverOpaque(OPAQUE_BLACK_ARGB, uniform, lowerWorstAfterCover)
 
     val requiredTop = minBlackScrimForPrimaryTextContrast(
         backgroundAfterUniformArgb = upperAfterUniform,
-        minAlpha = PLAYER_BACKGROUND_BASE_TOP_SCRIM_ALPHA,
+        minAlpha = minTopScrimAlpha,
+        primaryTextAlpha = primaryTextAlpha,
     )
     val requiredLower = minBlackScrimForPrimaryTextContrast(
         backgroundAfterUniformArgb = lowerAfterUniform,
-        minAlpha = PLAYER_BACKGROUND_BASE_MIDDLE_SCRIM_ALPHA,
+        minAlpha = minMiddleScrimAlpha,
+        primaryTextAlpha = primaryTextAlpha,
     )
     // Monotonic non-decreasing scrim guarantees that no linear interpolation point
     // between 0%..52% or 52%..100% can dip below the required darkening floor.
     val middle = max(requiredTop, requiredLower)
-    val bottom = max(PLAYER_BACKGROUND_BASE_BOTTOM_SCRIM_ALPHA, middle)
+    val bottom = max(minBottomScrimAlpha, middle)
     return AdaptiveScrimAlphas(
         uniform = uniform,
         top = requiredTop,
@@ -324,15 +450,16 @@ private fun solveAdaptiveMonotonicScrim(
 private fun minBlackScrimForPrimaryTextContrast(
     backgroundAfterUniformArgb: Int,
     minAlpha: Float,
+    primaryTextAlpha: Float,
 ): Float {
-    if (meetsPrimaryTextContrast(backgroundAfterUniformArgb, minAlpha)) {
+    if (meetsPrimaryTextContrast(backgroundAfterUniformArgb, minAlpha, primaryTextAlpha)) {
         return minAlpha
     }
     var low = minAlpha
     var high = 0.88f
     repeat(14) {
         val mid = (low + high) * 0.5f
-        if (meetsPrimaryTextContrast(backgroundAfterUniformArgb, mid)) {
+        if (meetsPrimaryTextContrast(backgroundAfterUniformArgb, mid, primaryTextAlpha)) {
             high = mid
         } else {
             low = mid
@@ -344,11 +471,12 @@ private fun minBlackScrimForPrimaryTextContrast(
 private fun meetsPrimaryTextContrast(
     backgroundAfterUniformArgb: Int,
     blackScrimAlpha: Float,
+    primaryTextAlpha: Float,
 ): Boolean {
     val finalBackground = compositeOverOpaque(OPAQUE_BLACK_ARGB, blackScrimAlpha, backgroundAfterUniformArgb)
     val foreground = compositeOverOpaque(
         foregroundArgb = OPAQUE_WHITE_ARGB,
-        foregroundAlpha = PLAYER_BACKGROUND_PRIMARY_TEXT_ALPHA,
+        foregroundAlpha = primaryTextAlpha,
         backgroundArgb = finalBackground,
     )
     return wcagContrastRatio(foreground, finalBackground) >= PLAYER_BACKGROUND_MIN_PRIMARY_TEXT_CONTRAST
@@ -470,9 +598,14 @@ private const val PLAYER_BACKGROUND_BASE_UNIFORM_SCRIM_ALPHA = 0.18f
 private const val PLAYER_BACKGROUND_BASE_TOP_SCRIM_ALPHA = 0.08f
 private const val PLAYER_BACKGROUND_BASE_MIDDLE_SCRIM_ALPHA = 0.18f
 private const val PLAYER_BACKGROUND_BASE_BOTTOM_SCRIM_ALPHA = 0.52f
+private const val LYRICS_SHARE_BACKGROUND_BASE_UNIFORM_SCRIM_ALPHA = 0.20f
+private const val LYRICS_SHARE_BACKGROUND_BASE_TOP_SCRIM_ALPHA = 0.10f
+private const val LYRICS_SHARE_BACKGROUND_BASE_MIDDLE_SCRIM_ALPHA = 0.20f
+private const val LYRICS_SHARE_BACKGROUND_BASE_BOTTOM_SCRIM_ALPHA = 0.48f
 private const val PLAYER_BACKGROUND_MIDDLE_STOP = 0.52f
 private const val PLAYER_BACKGROUND_BASE_MAX_LUMINANCE = 0.10f
 private const val PLAYER_BACKGROUND_PRIMARY_TEXT_ALPHA = 0.88f
+private const val LYRICS_SHARE_BACKGROUND_PRIMARY_TEXT_ALPHA = 0.85f
 private const val PLAYER_BACKGROUND_MIN_PRIMARY_TEXT_CONTRAST = 4.55f
 private const val OPAQUE_BLACK_ARGB = 0xFF000000.toInt()
 private const val OPAQUE_WHITE_ARGB = 0xFFFFFFFF.toInt()

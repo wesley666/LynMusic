@@ -17,6 +17,7 @@ data class PreparedPlaybackBackgroundEntry(
     val spec: PlayerArtworkBackgroundSpec,
     val sizeBytes: Long,
     val nativeHandle: Any? = null,
+    val lyricsShareSpec: PlayerArtworkBackgroundSpec = spec,
 )
 
 /**
