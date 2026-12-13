@@ -2058,7 +2058,11 @@ private fun PlayerBottomControls(
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 // Keep the original touch targets when the larger play icon has to shrink.
                 PlayerControlRow(centered = isPhonePortrait, minCenterWidth = 52.dp) {
-                    IconButton(onClick = { onPlayerIntent(PlayerIntent.CycleMode) }, modifier = Modifier.size(mobileModeButtonSize)) {
+                    PlayerControlButton(
+                        onClick = { onPlayerIntent(PlayerIntent.CycleMode) },
+                        modifier = Modifier.size(mobileModeButtonSize),
+                        circularFeedback = isPhonePortrait,
+                    ) {
                         Icon(
                             imageVector = playbackModeIcon(snapshot.mode),
                             contentDescription = null,
@@ -2066,7 +2070,11 @@ private fun PlayerBottomControls(
                             tint = Color.White.copy(alpha = 0.92f),
                         )
                     }
-                    IconButton(onClick = { onPlayerIntent(PlayerIntent.SkipPrevious) }, modifier = Modifier.size(mobileSkipButtonSize)) {
+                    PlayerControlButton(
+                        onClick = { onPlayerIntent(PlayerIntent.SkipPrevious) },
+                        modifier = Modifier.size(mobileSkipButtonSize),
+                        circularFeedback = isPhonePortrait,
+                    ) {
                         Icon(
                             imageVector = Icons.Rounded.SkipPrevious,
                             contentDescription = uiString(Res.string.player_previous_track),
@@ -2074,7 +2082,11 @@ private fun PlayerBottomControls(
                             tint = Color.White.copy(alpha = 0.92f),
                         )
                     }
-                    IconButton(onClick = { onPlayerIntent(PlayerIntent.TogglePlayPause) }, modifier = Modifier.size(mobilePlayButtonSize)) {
+                    PlayerControlButton(
+                        onClick = { onPlayerIntent(PlayerIntent.TogglePlayPause) },
+                        modifier = Modifier.size(mobilePlayButtonSize),
+                        circularFeedback = isPhonePortrait,
+                    ) {
                         Icon(
                             imageVector = if (snapshot.isPlaying) Icons.Rounded.PauseCircle else Icons.Rounded.PlayCircle,
                             contentDescription = uiString(if (snapshot.isPlaying) Res.string.player_pause else Res.string.player_play),
@@ -2082,7 +2094,11 @@ private fun PlayerBottomControls(
                             tint = Color.White.copy(alpha = 0.96f),
                         )
                     }
-                    IconButton(onClick = { onPlayerIntent(PlayerIntent.SkipNext) }, modifier = Modifier.size(mobileSkipButtonSize)) {
+                    PlayerControlButton(
+                        onClick = { onPlayerIntent(PlayerIntent.SkipNext) },
+                        modifier = Modifier.size(mobileSkipButtonSize),
+                        circularFeedback = isPhonePortrait,
+                    ) {
                         Icon(
                             imageVector = Icons.Rounded.SkipNext,
                             contentDescription = uiString(Res.string.player_next_track),
@@ -2095,6 +2111,7 @@ private fun PlayerBottomControls(
                         tint = Color.White.copy(alpha = 0.96f),
                         buttonSize = mobileBottomActionButtonSize,
                         iconSize = mobileBottomActionIconSize,
+                        circularFeedback = isPhonePortrait,
                     )
                 }
                 if (shortcuts.isNotEmpty()) {
@@ -2293,8 +2310,13 @@ private fun QueueToggleButton(
     tint: Color = MaterialTheme.colorScheme.primary,
     buttonSize: androidx.compose.ui.unit.Dp = 48.dp,
     iconSize: androidx.compose.ui.unit.Dp = 24.dp,
+    circularFeedback: Boolean = false,
 ) {
-    IconButton(onClick = onClick, modifier = Modifier.size(buttonSize)) {
+    PlayerControlButton(
+        onClick = onClick,
+        modifier = Modifier.size(buttonSize),
+        circularFeedback = circularFeedback,
+    ) {
         Icon(
             imageVector = Icons.AutoMirrored.Rounded.QueueMusic,
             contentDescription = uiString(Res.string.player_queue_title),

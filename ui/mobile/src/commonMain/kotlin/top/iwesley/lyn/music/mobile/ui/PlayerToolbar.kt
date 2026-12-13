@@ -1,9 +1,16 @@
 package top.iwesley.lyn.music.mobile.ui
 
+import androidx.compose.foundation.indication
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.wrapContentSize
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
@@ -20,10 +27,15 @@ import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalRippleConfiguration
 import androidx.compose.material3.Text
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.Layout
@@ -124,6 +136,41 @@ internal fun PlayerControlRow(
 }
 
 @Composable
+internal fun PlayerControlButton(
+    onClick: () -> Unit,
+    modifier: Modifier,
+    circularFeedback: Boolean,
+    enabled: Boolean = true,
+    content: @Composable () -> Unit,
+) {
+    if (!circularFeedback) {
+        IconButton(onClick = onClick, modifier = modifier, enabled = enabled, content = content)
+        return
+    }
+
+    val interactions = remember { MutableInteractionSource() }
+    Box {
+        // Keep the button's full touch area. Only the ripple uses the shorter side.
+        CompositionLocalProvider(LocalRippleConfiguration provides null) {
+            IconButton(
+                onClick = onClick,
+                modifier = modifier,
+                enabled = enabled,
+                interactionSource = interactions,
+                content = content,
+            )
+        }
+        Spacer(
+            Modifier.matchParentSize()
+                .wrapContentSize()
+                .aspectRatio(1f)
+                .clip(CircleShape)
+                .indication(interactions, ripple(bounded = false, focusRingShape = CircleShape)),
+        )
+    }
+}
+
+@Composable
 internal fun PlayerQuickToolbar(
     shortcuts: List<PlayerToolbarAction>,
     items: List<PlayerActionItem>,
@@ -138,8 +185,9 @@ internal fun PlayerQuickToolbar(
                 item.active -> Color(0xFFFFD369)
                 else -> Color.White.copy(alpha = 0.85f)
             }
-            IconButton(
+            PlayerControlButton(
                 onClick = item.onClick,
+                circularFeedback = true,
                 enabled = item.enabled,
                 modifier = Modifier.size(48.dp).semantics {
                     contentDescription = title
