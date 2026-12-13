@@ -99,6 +99,7 @@ import top.iwesley.lyn.music.feature.settings.SettingsState
 import top.iwesley.lyn.music.feature.tags.MusicTagsEffect
 import top.iwesley.lyn.music.feature.tags.MusicTagsIntent
 import top.iwesley.lyn.music.feature.tags.MusicTagsState
+import top.iwesley.lyn.music.mobile.ui.platform.PlatformBackHandler
 import top.iwesley.lyn.music.ui.mainShellColors
 
 @Composable
@@ -554,6 +555,11 @@ private fun MobileLibraryHubTab(
             else -> Unit
         }
     }
+
+    PlatformBackHandler(
+        enabled = isSearchMode && !playerExpanded,
+        onBack = ::exitSearchMode,
+    )
 
     LaunchedEffect(pagerState, selectedTab, hubTabs, alignmentRequest) {
         pagerAligning = true
