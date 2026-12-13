@@ -32,6 +32,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.provider.DocumentsContract
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
@@ -1407,11 +1408,17 @@ internal class AndroidSameNameLyricsFileGateway(
         val source = database.importSourceDao().getById(track.sourceId)
             ?.takeIf { it.enabled && it.type == ImportSourceType.LOCAL_FOLDER.name }
             ?: return null
-        val root = DocumentFile.fromTreeUri(context, Uri.parse(source.rootReference)) ?: return null
         val lyricsRelativePath = sameNameLyricsRelativePath(track.relativePath) ?: return null
-        val document = findDocumentFile(root, lyricsRelativePath.split('/').filter { it.isNotBlank() })
-            ?.takeIf { it.isFile && it.length() in 1..SAME_NAME_LRC_MAX_BYTES }
-            ?: return null
+        val media = Uri.parse(track.mediaLocator)
+        val document = if (media.authority == EXTERNAL_STORAGE_DOCUMENTS_AUTHORITY && DocumentsContract.isTreeUri(media)) {
+            // A file-path source can contain tracks read through a grant for just one subfolder.
+            val lyricsId = sameNameLyricsRelativePath(selectedDocumentId(media)) ?: return null
+            DocumentFile.fromSingleUri(context, DocumentsContract.buildDocumentUriUsingTree(media, lyricsId))
+        } else {
+            val root = DocumentFile.fromTreeUri(context, Uri.parse(source.rootReference)) ?: return null
+            findDocumentFile(root, lyricsRelativePath.split('/').filter { it.isNotBlank() })
+        }
+        if (document == null || !document.isFile || document.length() !in 1..SAME_NAME_LRC_MAX_BYTES) return null
         val bytes = context.contentResolver.openInputStream(document.uri)?.use(::readSameNameLyricsStream)
             ?: return null
         logger.debug(LOCAL_IMPORT_LOG_TAG) {
@@ -1449,7 +1456,6 @@ class AndroidLocalFolderPicker(
 ) {
     private var folderContinuation: ((LocalFolderSelection?) -> Unit)? = null
     private var legacyPermissionContinuation: ((Boolean) -> Unit)? = null
-    private var requestGeneration: Long = 0L
 
     private val picker = activity.registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null) {
@@ -1511,18 +1517,8 @@ class AndroidLocalFolderPicker(
             if (!isHostActiveForPicker()) {
                 return@withContext null
             }
-            val generation = ++requestGeneration
-            val readableUsbRoots = withContext(Dispatchers.IO) {
-                listAndroidStorageRoots(activity, logger).filter { root -> root.isRemovable }
-            }
-            if (generation != requestGeneration || !isHostActiveForPicker()) {
-                return@withContext null
-            }
             suspendCancellableCoroutine { continuation ->
-                logPickerState(
-                    stage = "start mode=${mode.name}",
-                    readableUsbRoots = readableUsbRoots,
-                )
+                logPickerState(stage = "start mode=${mode.name}")
                 folderContinuation = { selection ->
                     if (continuation.isActive) {
                         continuation.resume(selection)
@@ -1535,7 +1531,7 @@ class AndroidLocalFolderPicker(
                 when (mode) {
                     LocalFolderPickerMode.Automatic -> {
                         if (shouldRequestManageAllFilesAccess()) {
-                            showManageAllFilesAccessPrompt(hasReadableUsbRoot = readableUsbRoots.isNotEmpty())
+                            showManageAllFilesAccessPrompt()
                         } else {
                             launchPickerAfterLegacyPermissionCheck()
                         }
@@ -1554,7 +1550,6 @@ class AndroidLocalFolderPicker(
     }
 
     internal fun cancelPendingRequest() {
-        requestGeneration += 1
         resumeFolderSelection(null)
     }
 
@@ -1564,19 +1559,17 @@ class AndroidLocalFolderPicker(
             activity.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
     }
 
-    private fun showManageAllFilesAccessPrompt(hasReadableUsbRoot: Boolean) {
-        val builder = AlertDialog.Builder(activity)
+    private fun showManageAllFilesAccessPrompt() {
+        AlertDialog.Builder(activity)
             .setTitle("需要文件管理权限")
-            .setMessage(
-                if (hasReadableUsbRoot) {
-                    "授予“管理所有文件”后，可以浏览内置存储和 U 盘，并支持本地歌曲标签写回；也可以先仅浏览当前 U 盘。"
-                } else {
-                    "授予“管理所有文件”后，导入的本地歌曲可以直接编辑音乐标签；如果不授权，会回退到 SAF 只读导入。"
-                },
-            )
+            .setMessage("授予“管理所有文件”后，导入的本地歌曲可以直接编辑音乐标签；如果不授权，会回退到 SAF 只读导入。")
             .setPositiveButton("去授权") { _, _ ->
                 logPermissionChoice("grant")
                 manageAllFilesPermissionLauncher.launch(buildManageAllFilesAccessIntent(activity))
+            }
+            .setNegativeButton("使用 SAF") { _, _ ->
+                logPermissionChoice("saf")
+                launchSafPickerOrFallback()
             }
             .setNeutralButton("取消") { _, _ ->
                 logPermissionChoice("cancel")
@@ -1586,18 +1579,7 @@ class AndroidLocalFolderPicker(
                 logPermissionChoice("cancel")
                 resumeFolderSelection(null)
             }
-        if (hasReadableUsbRoot) {
-            builder.setNegativeButton("仅浏览 U 盘") { _, _ ->
-                logPermissionChoice("usb-only")
-                launchFallbackPicker()
-            }
-        } else {
-            builder.setNegativeButton("使用 SAF") { _, _ ->
-                logPermissionChoice("saf")
-                launchSafPickerOrFallback()
-            }
-        }
-        builder.show()
+            .show()
     }
 
     private fun shouldRequestManageAllFilesAccess(): Boolean {
@@ -1646,10 +1628,7 @@ class AndroidLocalFolderPicker(
         }
     }
 
-    private fun logPickerState(
-        stage: String,
-        readableUsbRoots: List<AndroidStorageRoot>,
-    ) {
+    private fun logPickerState(stage: String) {
         val safAvailable = canResolveOpenDocumentTree(activity)
         val hasManageAllFilesAccess = hasManageAllFilesAccess(activity)
         val hasDirectLocalFileAccess = hasDirectLocalFileAccess(activity)
@@ -1658,9 +1637,7 @@ class AndroidLocalFolderPicker(
             "local-folder-picker-state stage=$stage safAvailable=$safAvailable " +
                 "hasManageAllFilesAccess=$hasManageAllFilesAccess " +
                 "hasDirectLocalFileAccess=$hasDirectLocalFileAccess " +
-                "hasDirectLocalFileReadAccess=$hasDirectLocalFileReadAccess " +
-                "readableUsbRootCount=${readableUsbRoots.size} " +
-                "readableUsbRoots=${readableUsbRoots.joinToString(separator = ";") { it.root.absolutePath }}"
+                "hasDirectLocalFileReadAccess=$hasDirectLocalFileReadAccess"
         }
     }
 
@@ -1689,6 +1666,19 @@ class AndroidLocalFolderPicker(
     }
 }
 
+internal fun <T> List<T>?.orReportReadFailure(
+    relativeDirectory: String,
+    failures: MutableList<ImportScanFailure>,
+    unreadableFolders: MutableList<String>,
+): List<T> {
+    if (this != null) return this
+    val error = UiTextException(uiText(Res.string.folder_picker_folder_unreadable))
+    if (relativeDirectory.isEmpty()) throw error
+    failures += audioImportFailure(relativeDirectory, error)
+    unreadableFolders += relativeDirectory
+    return emptyList()
+}
+
 private class AndroidImportSourceGateway(
     context: Context,
     private val activityActions: AndroidActivityActions,
@@ -1714,77 +1704,38 @@ private class AndroidImportSourceGateway(
         sourceId: String,
         progressSink: ImportScanProgressSink,
     ): ImportScanReport {
-        val directLocalFileReadAccess = hasDirectLocalFileReadAccess(context)
-        resolveAndroidLocalTrackFile(selection.persistentReference)
-            ?.takeIf { it.isDirectory }
-            ?.let { root ->
-                val canScanDirectly = directLocalFileReadAccess || isWithinReadableAndroidUsbStorageRoot(context, root, logger)
-                if (canScanDirectly) {
-                    val branch = if (directLocalFileReadAccess) "direct-permission" else "usb-readable-root"
-                    return scanLocalDirectoryWithLogging(
-                        root = root,
-                        sourceId = sourceId,
-                        branch = branch,
-                        progressSink = progressSink,
-                    )
-                }
-                logger.warn(LOCAL_IMPORT_LOG_TAG) {
-                    "direct-path-scan-denied source=$sourceId root=${root.absolutePath} " +
-                        "directLocalFileAccess=${hasDirectLocalFileAccess(context)} " +
-                        "directLocalFileReadAccess=$directLocalFileReadAccess"
-                }
+        val reader = AndroidFolderReader(context)
+        val root = resolveAndroidLocalTrackFile(selection.persistentReference)
+        val reference = root?.absolutePath ?: selection.persistentReference
+        val startedAt = System.currentTimeMillis()
+        logger.info(LOCAL_IMPORT_LOG_TAG) { "local-scan-start source=$sourceId root=$reference" }
+        return runCatching {
+            if (root != null && !reader.canScanLocalDirectory(root)) {
+                throw UiTextException(uiText(Res.string.folder_picker_folder_unreadable))
             }
-        val treeUri = Uri.parse(selection.persistentReference)
-        val resolvedDirectory = resolveTreeUriToDirectory(context, treeUri)
-        logger.info(LOCAL_IMPORT_LOG_TAG) {
-            "resolve-tree-uri source=$sourceId treeUri=$treeUri " +
-                "directLocalFileAccess=${hasDirectLocalFileAccess(context)} " +
-                "directLocalFileReadAccess=$directLocalFileReadAccess " +
-                "resolvedDirectory=${resolvedDirectory?.absolutePath ?: "null"}"
-        }
-        resolvedDirectory
-            ?.takeIf { it.isDirectory }
-            ?.let { root ->
-                return runCatching {
-                    scanLocalDirectoryWithLogging(
-                        root = root,
-                        sourceId = sourceId,
-                        branch = "direct-permission",
-                        progressSink = progressSink,
-                    )
-                }.onFailure { throwable ->
-                    logger.warn(LOCAL_IMPORT_LOG_TAG) {
-                        "direct-scan-fallback root=${root.absolutePath} reason=${throwable.message.orEmpty()}"
-                    }
-                }.mapCatching { report ->
-                    if (report.discoveredAudioFileCount == 0) {
-                        logger.warn(LOCAL_IMPORT_LOG_TAG) {
-                            "direct-scan-empty-fallback root=${root.absolutePath} treeUri=$treeUri"
-                        }
-                        scanLocalTreeWithLogging(
-                            treeUri = treeUri,
-                            sourceId = sourceId,
-                            branch = "saf-tree",
-                            progressSink = progressSink,
-                        )
-                    } else {
-                        report
-                    }
-                }.getOrElse {
-                    scanLocalTreeWithLogging(
-                        treeUri = treeUri,
-                        sourceId = sourceId,
-                        branch = "saf-tree",
-                        progressSink = progressSink,
-                    )
-                }
-        }
-        return scanLocalTreeWithLogging(
-            treeUri = treeUri,
-            sourceId = sourceId,
-            branch = "saf-tree",
-            progressSink = progressSink,
-        )
+            val tracks = mutableListOf<top.iwesley.lyn.music.core.model.ImportedTrackCandidate>()
+            val failures = mutableListOf<ImportScanFailure>()
+            val unreadableFolders = mutableListOf<String>()
+            val discovered = walkLocalDirectory(
+                reader, reference, "", sourceId, tracks, failures, unreadableFolders, progressSink,
+            )
+            ImportScanReport(
+                tracks = tracks,
+                discoveredAudioFileCount = discovered,
+                failures = failures,
+                unreadableFolders = unreadableFolders,
+            )
+        }.onSuccess { report ->
+            logger.info(LOCAL_IMPORT_LOG_TAG) {
+                "local-scan-complete source=$sourceId root=$reference " +
+                    "trackCount=${report.tracks.size} discoveredAudioFileCount=${report.discoveredAudioFileCount} " +
+                    "failureCount=${report.failures.size} elapsedMs=${System.currentTimeMillis() - startedAt}"
+            }
+        }.onFailure { throwable ->
+            logger.error(LOCAL_IMPORT_LOG_TAG, throwable) {
+                "local-scan-failed source=$sourceId root=$reference elapsedMs=${System.currentTimeMillis() - startedAt}"
+            }
+        }.getOrThrow()
     }
 
     override suspend fun testSamba(draft: SambaSourceDraft) {
@@ -2109,213 +2060,60 @@ private class AndroidImportSourceGateway(
         )
     }
 
-    private fun scanLocalTree(
-        treeUri: Uri,
-        sourceId: String,
-        progressSink: ImportScanProgressSink,
-    ): ImportScanReport {
-        val root = DocumentFile.fromTreeUri(context, treeUri) ?: error("Cannot open tree uri: $treeUri")
-        val tracks = mutableListOf<top.iwesley.lyn.music.core.model.ImportedTrackCandidate>()
-        val failures = mutableListOf<ImportScanFailure>()
-        val discoveredAudioFileCount = walkDocumentTree(root, "", sourceId, tracks, failures, progressSink)
-        return ImportScanReport(
-            tracks = tracks,
-            discoveredAudioFileCount = discoveredAudioFileCount,
-            failures = failures,
-        )
-    }
-
-    private fun scanLocalTreeWithLogging(
-        treeUri: Uri,
-        sourceId: String,
-        branch: String,
-        progressSink: ImportScanProgressSink,
-    ): ImportScanReport {
-        val startedAt = System.currentTimeMillis()
-        logger.info(LOCAL_IMPORT_LOG_TAG) {
-            "local-scan-start source=$sourceId branch=$branch treeUri=$treeUri"
-        }
-        return runCatching {
-            scanLocalTree(treeUri, sourceId, progressSink)
-        }.onSuccess { report ->
-            logger.info(LOCAL_IMPORT_LOG_TAG) {
-                "local-scan-complete source=$sourceId branch=$branch treeUri=$treeUri " +
-                    "trackCount=${report.tracks.size} discoveredAudioFileCount=${report.discoveredAudioFileCount} " +
-                    "failureCount=${report.failures.size} elapsedMs=${System.currentTimeMillis() - startedAt}"
-            }
-        }.onFailure { throwable ->
-            logger.error(LOCAL_IMPORT_LOG_TAG, throwable) {
-                "local-scan-failed source=$sourceId branch=$branch treeUri=$treeUri " +
-                    "elapsedMs=${System.currentTimeMillis() - startedAt}"
-            }
-        }.getOrThrow()
-    }
-
-    private fun scanLocalDirectory(
-        root: File,
-        sourceId: String,
-        progressSink: ImportScanProgressSink,
-    ): ImportScanReport {
-        val tracks = mutableListOf<top.iwesley.lyn.music.core.model.ImportedTrackCandidate>()
-        val failures = mutableListOf<ImportScanFailure>()
-        val discoveredAudioFileCount = walkLocalDirectory(root, "", sourceId, tracks, failures, progressSink)
-        return ImportScanReport(
-            tracks = tracks,
-            discoveredAudioFileCount = discoveredAudioFileCount,
-            failures = failures,
-        )
-    }
-
-    private fun scanLocalDirectoryWithLogging(
-        root: File,
-        sourceId: String,
-        branch: String,
-        progressSink: ImportScanProgressSink,
-    ): ImportScanReport {
-        val startedAt = System.currentTimeMillis()
-        logger.info(LOCAL_IMPORT_LOG_TAG) {
-            "local-scan-start source=$sourceId branch=$branch root=${root.absolutePath}"
-        }
-        return runCatching {
-            scanLocalDirectory(root, sourceId, progressSink)
-        }.onSuccess { report ->
-            logger.info(LOCAL_IMPORT_LOG_TAG) {
-                "local-scan-complete source=$sourceId branch=$branch root=${root.absolutePath} " +
-                    "trackCount=${report.tracks.size} discoveredAudioFileCount=${report.discoveredAudioFileCount} " +
-                    "failureCount=${report.failures.size} elapsedMs=${System.currentTimeMillis() - startedAt}"
-            }
-        }.onFailure { throwable ->
-            logger.error(LOCAL_IMPORT_LOG_TAG, throwable) {
-                "local-scan-failed source=$sourceId branch=$branch root=${root.absolutePath} " +
-                    "elapsedMs=${System.currentTimeMillis() - startedAt}"
-            }
-        }.getOrThrow()
-    }
-
-    private fun walkDocumentTree(
-        folder: DocumentFile,
-        relativeDirectory: String,
-        sourceId: String,
-        sink: MutableList<top.iwesley.lyn.music.core.model.ImportedTrackCandidate>,
-        failures: MutableList<ImportScanFailure>,
-        progressSink: ImportScanProgressSink,
-    ): Int {
-        var discoveredAudioFileCount = 0
-        folder.listFiles()
-            .sortedBy { it.name.orEmpty().lowercase() }
-            .forEach { file ->
-                val fileName = file.name ?: return@forEach
-                val nextRelative = listOf(relativeDirectory, fileName).filter { it.isNotBlank() }.joinToString("/")
-                when {
-                    file.isDirectory -> discoveredAudioFileCount += walkDocumentTree(
-                        file,
-                        nextRelative,
-                        sourceId,
-                        sink,
-                        failures,
-                        progressSink,
-                    )
-                    file.isFile -> {
-                        when (classifyAndroidScannedAudioFile(fileName)) {
-                            NonNavidromeAudioScanResult.NOT_AUDIO -> Unit
-                            NonNavidromeAudioScanResult.IMPORT_UNSUPPORTED -> {
-                                discoveredAudioFileCount += 1
-                                failures += unsupportedAudioImportFailure(nextRelative)
-                            }
-
-                            NonNavidromeAudioScanResult.IMPORT_SUPPORTED -> {
-                                discoveredAudioFileCount += 1
-                                runCatching {
-                                    readAndroidCandidate(file, nextRelative)
-                                }.onSuccess { candidate ->
-                                    sink += candidate
-                                    progressSink.onProgress(
-                                        ImportScanProgress(
-                                            sourceId = sourceId,
-                                            phase = ImportScanPhase.Scanning,
-                                            importedTrackCount = sink.size,
-                                        ),
-                                    )
-                                }.onFailure { throwable ->
-                                    failures += audioImportFailure(nextRelative, throwable)
-                                    logger.warn(LOCAL_IMPORT_LOG_TAG) {
-                                        "candidate-failed path=$nextRelative reason=${throwable.message.orEmpty()}"
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        return discoveredAudioFileCount
-    }
-
-    private fun readAndroidCandidate(
-        file: DocumentFile,
-        relativePath: String,
-    ): top.iwesley.lyn.music.core.model.ImportedTrackCandidate {
-        return AndroidAudioTagReader.readCandidate(
-            context = context,
-            uri = file.uri,
-            displayName = file.name,
-            relativePath = relativePath,
-            artworkDirectory = File(context.cacheDir, "artwork"),
-            logger = logger,
-            sizeBytes = file.length(),
-            modifiedAt = file.lastModified(),
-        )
-    }
-
     private fun walkLocalDirectory(
-        folder: File,
+        reader: AndroidFolderReader,
+        reference: String,
         relativeDirectory: String,
         sourceId: String,
         sink: MutableList<top.iwesley.lyn.music.core.model.ImportedTrackCandidate>,
         failures: MutableList<ImportScanFailure>,
+        unreadableFolders: MutableList<String>,
         progressSink: ImportScanProgressSink,
     ): Int {
         var discoveredAudioFileCount = 0
-        folder.listFiles()
-            ?.sortedBy { it.name.lowercase() }
-            .orEmpty()
+        reader.children(reference)
+            .orReportReadFailure(relativeDirectory, failures, unreadableFolders)
+            .sortedBy { it.name.lowercase() }
             .forEach { file ->
-                val nextRelative = listOf(relativeDirectory, file.name).filter { it.isNotBlank() }.joinToString("/")
-                when {
-                    file.isDirectory -> discoveredAudioFileCount += walkLocalDirectory(
-                        file,
+                val fileName = file.name
+                val nextRelative = listOf(relativeDirectory, fileName).filter { it.isNotBlank() }.joinToString("/")
+                if (file.isDirectory) {
+                    discoveredAudioFileCount += walkLocalDirectory(
+                        reader,
+                        file.reference,
                         nextRelative,
                         sourceId,
                         sink,
                         failures,
+                        unreadableFolders,
                         progressSink,
                     )
-                    file.isFile -> {
-                        when (classifyAndroidScannedAudioFile(file.name)) {
-                            NonNavidromeAudioScanResult.NOT_AUDIO -> Unit
-                            NonNavidromeAudioScanResult.IMPORT_UNSUPPORTED -> {
-                                discoveredAudioFileCount += 1
-                                failures += unsupportedAudioImportFailure(nextRelative)
-                            }
+                    return@forEach
+                }
+                when (classifyAndroidScannedAudioFile(fileName)) {
+                    NonNavidromeAudioScanResult.NOT_AUDIO -> Unit
+                    NonNavidromeAudioScanResult.IMPORT_UNSUPPORTED -> {
+                        discoveredAudioFileCount += 1
+                        failures += unsupportedAudioImportFailure(nextRelative)
+                    }
 
-                            NonNavidromeAudioScanResult.IMPORT_SUPPORTED -> {
-                                discoveredAudioFileCount += 1
-                                runCatching {
-                                    readAndroidCandidate(file, nextRelative)
-                                }.onSuccess { candidate ->
-                                    sink += candidate
-                                    progressSink.onProgress(
-                                        ImportScanProgress(
-                                            sourceId = sourceId,
-                                            phase = ImportScanPhase.Scanning,
-                                            importedTrackCount = sink.size,
-                                        ),
-                                    )
-                                }.onFailure { throwable ->
-                                    failures += audioImportFailure(nextRelative, throwable)
-                                    logger.warn(LOCAL_IMPORT_LOG_TAG) {
-                                        "candidate-failed path=$nextRelative reason=${throwable.message.orEmpty()}"
-                                    }
-                                }
+                    NonNavidromeAudioScanResult.IMPORT_SUPPORTED -> {
+                        discoveredAudioFileCount += 1
+                        runCatching {
+                            readAndroidCandidate(reader.trackUri(file.reference), file, nextRelative)
+                        }.onSuccess { candidate ->
+                            sink += candidate
+                            progressSink.onProgress(
+                                ImportScanProgress(
+                                    sourceId = sourceId,
+                                    phase = ImportScanPhase.Scanning,
+                                    importedTrackCount = sink.size,
+                                ),
+                            )
+                        }.onFailure { throwable ->
+                            failures += audioImportFailure(nextRelative, throwable)
+                            logger.warn(LOCAL_IMPORT_LOG_TAG) {
+                                "candidate-failed path=$nextRelative reason=${throwable.message.orEmpty()}"
                             }
                         }
                     }
@@ -2325,18 +2123,19 @@ private class AndroidImportSourceGateway(
     }
 
     private fun readAndroidCandidate(
-        file: File,
+        uri: Uri,
+        file: AndroidFolderEntry,
         relativePath: String,
     ): top.iwesley.lyn.music.core.model.ImportedTrackCandidate {
         return AndroidAudioTagReader.readCandidate(
             context = context,
-            uri = Uri.fromFile(file),
+            uri = uri,
             displayName = file.name,
             relativePath = relativePath,
             artworkDirectory = File(context.cacheDir, "artwork"),
             logger = logger,
-            sizeBytes = file.length(),
-            modifiedAt = file.lastModified(),
+            sizeBytes = file.size,
+            modifiedAt = file.modifiedAt,
         )
     }
 

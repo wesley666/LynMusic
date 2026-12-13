@@ -10,10 +10,17 @@ import top.iwesley.lyn.music.core.model.uiErrorText
 import top.iwesley.lyn.music.platform.nativeUiString as uiString
 
 import android.app.Activity
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.storage.StorageManager
+import android.os.storage.StorageVolume
+import androidx.annotation.RequiresApi
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -31,6 +38,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
@@ -39,11 +47,11 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -52,53 +60,61 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import top.iwesley.lyn.music.core.model.GlobalDiagnosticLogger
 import top.iwesley.lyn.music.core.model.LocalFolderSelection
-import top.iwesley.lyn.music.core.model.info
+import top.iwesley.lyn.music.core.model.warn
 import java.io.File
 import java.util.Locale
 
 class AndroidLocalFolderPickerActivity : ComponentActivity() {
-    private var refreshPermissionState: (() -> Unit)? = null
+    private var refreshKey by mutableIntStateOf(0)
+    private var unregisterStorageListener: (() -> Unit)? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
             ProvideUiLanguage {
                 AndroidLocalFolderPickerScreen(
-                    onRefreshPermissionStateRegistered = { refresh ->
-                        refreshPermissionState = refresh
-                    },
+                    refreshKey = refreshKey,
+                    onPermissionChanged = { refreshKey++ },
                     onCancel = {
                         setResult(Activity.RESULT_CANCELED)
                         finish()
                     },
-                    onSelectDirectory = { root, directory ->
+                    onSelectDirectory = { directory ->
                         setResult(
                             Activity.RESULT_OK,
                             Intent()
-                                .putExtra(EXTRA_SELECTED_PATH, directory.absolutePath)
-                                .putExtra(EXTRA_SELECTED_LABEL, directory.selectionLabel(root)),
+                                .putExtra(EXTRA_SELECTED_PATH, directory.reference)
+                                .putExtra(EXTRA_SELECTED_LABEL, directory.name),
                         )
                         finish()
                     },
                 )
-
-
             }
-}
+        }
     }
 
     override fun onResume() {
         super.onResume()
-        refreshPermissionState?.invoke()
+        refreshKey++
+        unregisterStorageListener = runCatching {
+            observeStorageChanges { refreshKey++ }
+        }.onFailure {
+            GlobalDiagnosticLogger.warn(LOCAL_IMPORT_LOG_TAG) { "storage-listener-unavailable reason=${it.message}" }
+        }.getOrNull()
     }
 
-    override fun onDestroy() {
-        refreshPermissionState = null
-        super.onDestroy()
+    override fun onPause() {
+        val unregister = unregisterStorageListener
+        unregisterStorageListener = null
+        runCatching { unregister?.invoke() }.onFailure {
+            GlobalDiagnosticLogger.warn(LOCAL_IMPORT_LOG_TAG) { "storage-listener-unregister-failed reason=${it.message}" }
+        }
+        super.onPause()
     }
 
     companion object {
@@ -123,78 +139,77 @@ class AndroidLocalFolderPickerActivity : ComponentActivity() {
     }
 }
 
+internal fun Context.observeStorageChanges(refresh: () -> Unit): () -> Unit {
+    val handler = Handler(mainLooper)
+    val pending = Runnable { refresh() }
+    var active = true
+    fun onChange() {
+        if (!active) return
+        handler.removeCallbacks(pending)
+        handler.postDelayed(pending, 300L)
+    }
+    val manager = getSystemService(StorageManager::class.java)
+    val unregister = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && manager != null) {
+        observeVolumes(manager, ::onChange)
+    } else {
+        observeMediaBroadcasts(::onChange)
+    }
+    return {
+        active = false
+        handler.removeCallbacks(pending)
+        unregister()
+    }
+}
+
+private fun Context.observeMediaBroadcasts(onChange: () -> Unit): () -> Unit {
+    val receiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) = onChange()
+    }
+    val filter = IntentFilter().apply {
+        addAction(Intent.ACTION_MEDIA_MOUNTED)
+        addAction(Intent.ACTION_MEDIA_UNMOUNTED)
+        addAction(Intent.ACTION_MEDIA_EJECT)
+        addAction(Intent.ACTION_MEDIA_REMOVED)
+        addAction(Intent.ACTION_MEDIA_BAD_REMOVAL)
+        addDataScheme("file")
+    }
+    ContextCompat.registerReceiver(this, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+    return { unregisterReceiver(receiver) }
+}
+
+@RequiresApi(Build.VERSION_CODES.R)
+private fun Context.observeVolumes(manager: StorageManager, onChange: () -> Unit): () -> Unit {
+    val callback = object : StorageManager.StorageVolumeCallback() {
+        override fun onStateChanged(volume: StorageVolume) = onChange()
+    }
+    manager.registerStorageVolumeCallback(mainExecutor, callback)
+    return { manager.unregisterStorageVolumeCallback(callback) }
+}
+
 @Composable
 private fun AndroidLocalFolderPickerScreen(
-    onRefreshPermissionStateRegistered: (() -> Unit) -> Unit,
+    refreshKey: Int,
+    onPermissionChanged: () -> Unit,
     onCancel: () -> Unit,
-    onSelectDirectory: (AndroidStorageRoot, File) -> Unit,
+    onSelectDirectory: (AndroidFolderEntry) -> Unit,
 ) {
-    val context = LocalContext.current
-    var permissionRefreshKey by remember { mutableIntStateOf(0) }
-    val directLocalFileAccess = hasDirectLocalFileReadAccess(context)
-    var hasLoadedRoots by remember { mutableStateOf(false) }
-    var browsableRoots by remember { mutableStateOf<List<AndroidStorageRoot>>(emptyList()) }
-    val refreshPermissionState = remember {
-        { permissionRefreshKey += 1 }
-    }
-    DisposableEffect(onRefreshPermissionStateRegistered) {
-        onRefreshPermissionStateRegistered(refreshPermissionState)
-        onDispose { onRefreshPermissionStateRegistered({}) }
-    }
-    LaunchedEffect(permissionRefreshKey, directLocalFileAccess) {
-        val loadedRoots = withContext(Dispatchers.IO) {
-            listAndroidStorageRoots(context)
-        }
-        val nextBrowsableRoots = if (directLocalFileAccess) {
-            loadedRoots
-        } else {
-            loadedRoots.filter { root -> root.isRemovable }
-        }
-        val browserMode = when {
-            directLocalFileAccess -> "all-roots"
-            nextBrowsableRoots.isNotEmpty() -> "usb-only"
-            else -> "permission-required"
-        }
-        GlobalDiagnosticLogger.info(LOCAL_IMPORT_LOG_TAG) {
-            "local-folder-picker-screen browserMode=$browserMode directLocalFileAccess=$directLocalFileAccess " +
-                "allRootCount=${loadedRoots.size} browsableRootCount=${nextBrowsableRoots.size} " +
-                "browsableRoots=${nextBrowsableRoots.joinToString(separator = ";") { it.root.absolutePath }}"
-        }
-        browsableRoots = nextBrowsableRoots
-        hasLoadedRoots = true
-    }
-
+    val directLocalFileAccess = hasDirectLocalFileReadAccess(LocalContext.current)
     MaterialTheme {
         Surface(
             modifier = Modifier.fillMaxSize(),
             color = MaterialTheme.colorScheme.background,
         ) {
-            when {
-                !hasLoadedRoots -> {
-                    BackHandler(onBack = onCancel)
-                    Box(
-                        modifier = Modifier.fillMaxSize(),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(uiString(Res.string.folder_picker_loading_folder))
-                    }
-                }
-
-                directLocalFileAccess || browsableRoots.isNotEmpty() -> {
-                    AndroidLocalFolderBrowser(
-                        roots = browsableRoots,
-                        onCancel = onCancel,
-                        onSelectDirectory = onSelectDirectory,
-                    )
-                }
-
-                else -> {
-                    AndroidLocalFolderPermissionScreen(
-                        permissionRefreshKey = permissionRefreshKey,
-                        onPermissionChanged = refreshPermissionState,
-                        onCancel = onCancel,
-                    )
-                }
+            if (directLocalFileAccess) {
+                AndroidLocalFolderBrowser(
+                    refreshKey = refreshKey,
+                    onCancel = onCancel,
+                    onSelectDirectory = onSelectDirectory,
+                )
+            } else {
+                AndroidLocalFolderPermissionScreen(
+                    onPermissionChanged = onPermissionChanged,
+                    onCancel = onCancel,
+                )
             }
         }
     }
@@ -202,7 +217,6 @@ private fun AndroidLocalFolderPickerScreen(
 
 @Composable
 private fun AndroidLocalFolderPermissionScreen(
-    permissionRefreshKey: Int,
     onPermissionChanged: () -> Unit,
     onCancel: () -> Unit,
 ) {
@@ -216,9 +230,6 @@ private fun AndroidLocalFolderPermissionScreen(
         ActivityResultContracts.RequestMultiplePermissions(),
     ) {
         onPermissionChanged()
-    }
-    LaunchedEffect(permissionRefreshKey) {
-        // Keeps the composable keyed to the latest permission state after settings returns.
     }
     BackHandler(onBack = onCancel)
     Column(
@@ -265,56 +276,67 @@ private fun AndroidLocalFolderPermissionScreen(
 
 @Composable
 private fun AndroidLocalFolderBrowser(
-    roots: List<AndroidStorageRoot>,
+    refreshKey: Int,
     onCancel: () -> Unit,
-    onSelectDirectory: (AndroidStorageRoot, File) -> Unit,
+    onSelectDirectory: (AndroidFolderEntry) -> Unit,
 ) {
+    val context = LocalContext.current
+    val roots = produceState<List<AndroidStorageRoot>?>(null, refreshKey) {
+        value = withContext(Dispatchers.IO) { listAndroidStorageRoots(context) }
+    }.value
+    if (roots == null) {
+        BackHandler(onBack = onCancel)
+        Box(
+            modifier = Modifier.fillMaxSize(),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(uiString(Res.string.folder_picker_loading_folder))
+        }
+        return
+    }
     var selectedRoot by remember { mutableStateOf<AndroidStorageRoot?>(null) }
-    var currentDirectory by remember { mutableStateOf<File?>(null) }
-    val root = selectedRoot
-    val directory = currentDirectory
-
-    BackHandler {
-        when {
-            root != null && directory != null && directory != root.root -> {
-                currentDirectory = directory.parentFile?.takeIf { parent ->
-                    parent.isDirectory && parent.isWithinOrSame(root.root)
-                } ?: root.root
-            }
-
-            root != null -> {
-                selectedRoot = null
-                currentDirectory = null
-            }
-
-            else -> onCancel()
+    var path by remember { mutableStateOf<List<AndroidFolderEntry>>(emptyList()) }
+    val root = roots.findPickerRoot(selectedRoot)
+    val directory = path.lastOrNull()
+    LaunchedEffect(root, selectedRoot) {
+        if (root == null && selectedRoot != null) {
+            selectedRoot = null
+            path = emptyList()
         }
     }
 
     if (root == null || directory == null) {
         AndroidStorageRootList(
             roots = roots,
-            onRootSelected = { storageRoot ->
-                selectedRoot = storageRoot
-                currentDirectory = storageRoot.root
+            onRootSelected = {
+                selectedRoot = it
+                path = listOf(AndroidFolderEntry(it.reference, it.label, isDirectory = true))
             },
             onCancel = onCancel,
         )
     } else {
+        fun navigateUp() {
+            path = path.dropLast(1)
+            if (path.isEmpty()) selectedRoot = null
+        }
+        BackHandler { navigateUp() }
         AndroidDirectoryList(
             root = root,
             directory = directory,
-            onNavigate = { currentDirectory = it },
-            onNavigateUp = {
-                currentDirectory = directory.parentFile?.takeIf { parent ->
-                    parent.isDirectory && parent.isWithinOrSame(root.root)
-                } ?: root.root
-            },
-            onSelectCurrent = { onSelectDirectory(root, directory) },
+            refreshKey = refreshKey,
+            onNavigate = { path = path + it },
+            onNavigateUp = { navigateUp() },
+            onSelectCurrent = { onSelectDirectory(directory) },
             onCancel = onCancel,
         )
     }
 }
+
+// Some head units reuse the mount point immediately when the user swaps drives.
+internal fun List<AndroidStorageRoot>.findPickerRoot(selected: AndroidStorageRoot?): AndroidStorageRoot? =
+    selected?.let { previous ->
+        firstOrNull { it.reference == previous.reference && it.volumeId.equals(previous.volumeId, ignoreCase = true) }
+    }
 
 @Composable
 private fun AndroidStorageRootList(
@@ -350,7 +372,7 @@ private fun AndroidStorageRootList(
             LazyColumn(
                 modifier = Modifier.weight(1f),
             ) {
-                items(roots, key = { it.root.absolutePath }) { root ->
+                items(roots, key = { it.reference }) { root ->
                     AndroidStorageRootRow(
                         root = root,
                         onClick = { onRootSelected(root) },
@@ -365,19 +387,23 @@ private fun AndroidStorageRootList(
 @Composable
 private fun AndroidDirectoryList(
     root: AndroidStorageRoot,
-    directory: File,
-    onNavigate: (File) -> Unit,
+    directory: AndroidFolderEntry,
+    refreshKey: Int,
+    onNavigate: (AndroidFolderEntry) -> Unit,
     onNavigateUp: () -> Unit,
     onSelectCurrent: () -> Unit,
     onCancel: () -> Unit,
 ) {
-    var listing by remember(directory) {
+    val context = LocalContext.current
+    val atRoot = directory.reference == root.reference
+    val listState = remember(directory.reference) { LazyListState() }
+    var listing by remember(directory, refreshKey) {
         mutableStateOf(AndroidDirectoryListing(isLoading = true))
     }
-    LaunchedEffect(directory) {
+    LaunchedEffect(directory, refreshKey) {
         listing = AndroidDirectoryListing(isLoading = true)
         listing = withContext(Dispatchers.IO) {
-            directory.loadAndroidDirectoryListing()
+            context.loadAndroidDirectoryListing(directory.reference)
         }
     }
     Column(
@@ -386,8 +412,12 @@ private fun AndroidDirectoryList(
             .padding(20.dp),
     ) {
         AndroidPickerHeader(
-            title = directory.selectionUiLabel(root),
-            subtitle = directory.absolutePath,
+            title = if (atRoot) root.uiLabel?.nativeDisplayText() ?: root.label else directory.name,
+            subtitle = if (directory.reference.startsWith('/')) {
+                directory.reference
+            } else {
+                selectedDocumentId(Uri.parse(directory.reference))
+            },
             onCancel = onCancel,
         )
         Spacer(Modifier.height(12.dp))
@@ -396,11 +426,14 @@ private fun AndroidDirectoryList(
         ) {
             OutlinedButton(
                 onClick = onNavigateUp,
-                enabled = directory != root.root,
+                enabled = !atRoot,
             ) {
                 Text(uiString(Res.string.folder_picker_parent_folder))
             }
-            Button(onClick = onSelectCurrent) {
+            Button(
+                onClick = onSelectCurrent,
+                enabled = !listing.isLoading && listing.errorMessage == null,
+            ) {
                 Text(uiString(Res.string.folder_picker_select_current_folder))
             }
         }
@@ -448,11 +481,12 @@ private fun AndroidDirectoryList(
             else -> {
                 LazyColumn(
                     modifier = Modifier.weight(1f),
+                    state = listState,
                 ) {
-                    items(listing.entries, key = { it.file.absolutePath }) { entry ->
+                    items(listing.entries, key = { it.reference }) { entry ->
                         AndroidDirectoryEntryRow(
                             entry = entry,
-                            onOpenDirectory = { onNavigate(entry.file) },
+                            onOpenDirectory = { onNavigate(entry) },
                         )
                         HorizontalDivider()
                     }
@@ -525,7 +559,7 @@ private fun AndroidStorageRootRow(
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
-                text = root.root.absolutePath,
+                text = root.displayPath,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 style = MaterialTheme.typography.bodySmall,
                 maxLines = 1,
@@ -537,7 +571,7 @@ private fun AndroidStorageRootRow(
 
 @Composable
 private fun AndroidDirectoryEntryRow(
-    entry: AndroidDirectoryEntry,
+    entry: AndroidFolderEntry,
     onOpenDirectory: () -> Unit,
 ) {
     Row(
@@ -565,7 +599,7 @@ private fun AndroidDirectoryEntryRow(
             modifier = Modifier.weight(1f),
         ) {
             Text(
-                text = entry.file.name.ifBlank { entry.file.absolutePath },
+                text = entry.name,
                 fontWeight = if (entry.isDirectory) FontWeight.SemiBold else FontWeight.Normal,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -574,7 +608,7 @@ private fun AndroidDirectoryEntryRow(
                 text = if (entry.isDirectory) {
                     uiString(Res.string.folder_picker_open_folder)
                 } else {
-                    formatAndroidFileSize(entry.file.length())
+                    formatAndroidFileSize(entry.size)
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -586,66 +620,33 @@ private fun AndroidDirectoryEntryRow(
 }
 
 private data class AndroidDirectoryListing(
-    val entries: List<AndroidDirectoryEntry> = emptyList(),
+    val entries: List<AndroidFolderEntry> = emptyList(),
     val isLoading: Boolean = false,
     val errorMessage: UiText? = null,
 )
 
-private data class AndroidDirectoryEntry(
-    val file: File,
-    val isDirectory: Boolean,
-    val isAudio: Boolean,
-)
+private val AndroidFolderEntry.isAudio: Boolean
+    get() = !isDirectory && name.substringAfterLast('.', "").lowercase() in androidAudioFileExtensions
 
-private fun File.loadAndroidDirectoryListing(): AndroidDirectoryListing {
+private fun Context.loadAndroidDirectoryListing(reference: String): AndroidDirectoryListing {
     return runCatching {
-        val entries = listFiles()
-            .orEmpty()
-            .filter { it.canRead() || (it.isDirectory && it.isBrowsableDirectory()) }
-            .map { file ->
-                AndroidDirectoryEntry(
-                    file = file,
-                    isDirectory = file.isDirectory,
-                    isAudio = file.isFile && file.isAndroidAudioFile(),
-                )
-            }
-            .sortedWith(
-                compareBy<AndroidDirectoryEntry> {
-                    when {
-                        it.isDirectory -> 0
-                        it.isAudio -> 1
-                        else -> 2
-                    }
-                }.thenBy { it.file.name.lowercase() },
-            )
+        val children = AndroidFolderReader(this).children(reference, forPicker = true)
+            ?: return AndroidDirectoryListing(errorMessage = uiText(Res.string.folder_picker_folder_unreadable))
+        val entries = children.sortedWith(
+            compareBy<AndroidFolderEntry> {
+                when {
+                    it.isDirectory -> 0
+                    it.isAudio -> 1
+                    else -> 2
+                }
+            }.thenBy { it.name.lowercase() },
+        )
         AndroidDirectoryListing(entries = entries)
     }.getOrElse { throwable ->
         AndroidDirectoryListing(
             errorMessage = throwable.uiErrorText(uiText(Res.string.folder_picker_folder_unreadable)),
         )
     }
-}
-
-private fun File.isWithinOrSame(root: File): Boolean {
-    val rootPath = root.canonicalPathOrAbsolute()
-    val filePath = canonicalPathOrAbsolute()
-    return filePath == rootPath || filePath.startsWith(rootPath + File.separator)
-}
-
-private fun File.selectionLabel(root: AndroidStorageRoot): String {
-    return if (this == root.root) {
-        root.label
-    } else {
-        name.ifBlank { root.label }
-    }
-}
-
-private fun File.canonicalPathOrAbsolute(): String {
-    return runCatching { canonicalPath }.getOrDefault(absolutePath)
-}
-
-private fun File.isAndroidAudioFile(): Boolean {
-    return extension.lowercase() in androidAudioFileExtensions
 }
 
 private fun formatAndroidFileSize(size: Long): String {
@@ -682,8 +683,3 @@ private val androidAudioFileExtensions = setOf(
 private const val EXTRA_SELECTED_PATH = "top.iwesley.lyn.music.platform.extra.SELECTED_PATH"
 private const val EXTRA_SELECTED_LABEL = "top.iwesley.lyn.music.platform.extra.SELECTED_LABEL"
 private const val LOCAL_IMPORT_LOG_TAG = "LocalImport"
-
-/** The label returned for a saved source stays independent from its UI translation. */
-@Composable
-private fun File.selectionUiLabel(root: AndroidStorageRoot): String =
-    if (this == root.root || name.isBlank()) root.uiLabel?.nativeDisplayText() ?: root.label else name
