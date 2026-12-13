@@ -92,6 +92,8 @@ import top.iwesley.lyn.music.core.model.OfflineDownloadGateway
 import top.iwesley.lyn.music.core.model.PlaybackDecoderPreferencesStore
 import top.iwesley.lyn.music.core.model.PlayerArtworkStyle
 import top.iwesley.lyn.music.core.model.PlayerArtworkStylePreferencesStore
+import top.iwesley.lyn.music.core.model.PlayerToolbarPreferencesStore
+import top.iwesley.lyn.music.core.model.PlayerToolbarPreferences
 import top.iwesley.lyn.music.core.model.PlaylistDetail
 import top.iwesley.lyn.music.core.model.PlaylistSummary
 import top.iwesley.lyn.music.core.model.RequestMethod
@@ -120,6 +122,7 @@ import top.iwesley.lyn.music.core.model.UnsupportedNavidromeAudioQualityPreferen
 import top.iwesley.lyn.music.core.model.UnsupportedSameNameLyricsFileGateway
 import top.iwesley.lyn.music.core.model.UnsupportedPlaybackDecoderPreferencesStore
 import top.iwesley.lyn.music.core.model.UnsupportedPlayerArtworkStylePreferencesStore
+import top.iwesley.lyn.music.core.model.UnsupportedPlayerToolbarPreferencesStore
 import top.iwesley.lyn.music.core.model.UnsupportedWindowClosePreferencesStore
 import top.iwesley.lyn.music.core.model.WebDavSourceDraft
 import top.iwesley.lyn.music.core.model.WindowClosePreferencesStore
@@ -583,7 +586,7 @@ data class AppliedLyricsResult(
     val version: String? = document?.let(::lyricsVersion),
 )
 
-interface SettingsRepository {
+interface SettingsRepository : PlayerToolbarPreferencesStore {
     val appLanguage: StateFlow<AppLanguage> get() = AppLanguageRuntime.appLanguage
     suspend fun setAppLanguage(language: AppLanguage) { AppLanguageRuntime.select(language) }
 
@@ -2770,6 +2773,8 @@ class DefaultSettingsRepository(
         UnsupportedPlaybackDecoderPreferencesStore,
     private val playerArtworkStylePreferencesStore: PlayerArtworkStylePreferencesStore =
         UnsupportedPlayerArtworkStylePreferencesStore,
+    private val playerToolbarPreferencesStore: PlayerToolbarPreferencesStore =
+        UnsupportedPlayerToolbarPreferencesStore,
 ) : SettingsRepository {
     override val lyricsSources: Flow<List<LyricsSourceDefinition>> = combine(
         database.lyricsSourceConfigDao().observeAll(),
@@ -2801,6 +2806,7 @@ class DefaultSettingsRepository(
         playbackDecoderPreferencesStore.useAndroidExtensionDecoder
     override val playerArtworkStyle: StateFlow<PlayerArtworkStyle> =
         playerArtworkStylePreferencesStore.playerArtworkStyle
+    override val playerToolbar: StateFlow<PlayerToolbarPreferences> = playerToolbarPreferencesStore.playerToolbar
     override val selectedTheme: StateFlow<AppThemeId> = themePreferencesStore.selectedTheme
     override val customThemeTokens: StateFlow<AppThemeTokens> = themePreferencesStore.customThemeTokens
     override val textPalettePreferences: StateFlow<AppThemeTextPalettePreferences> = themePreferencesStore.textPalettePreferences
@@ -2879,6 +2885,10 @@ class DefaultSettingsRepository(
 
     override suspend fun setPlayerArtworkStyle(style: PlayerArtworkStyle) {
         playerArtworkStylePreferencesStore.setPlayerArtworkStyle(style)
+    }
+
+    override suspend fun setPlayerToolbar(preferences: PlayerToolbarPreferences) {
+        playerToolbarPreferencesStore.setPlayerToolbar(preferences)
     }
 
     override suspend fun setSelectedTheme(themeId: AppThemeId) {

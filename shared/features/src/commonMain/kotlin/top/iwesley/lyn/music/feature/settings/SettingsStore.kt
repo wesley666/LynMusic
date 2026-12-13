@@ -45,6 +45,7 @@ import top.iwesley.lyn.music.core.model.LyricsSourceDefinition
 import top.iwesley.lyn.music.core.model.LyricsSourceConfig
 import top.iwesley.lyn.music.core.model.NavidromeAudioQuality
 import top.iwesley.lyn.music.core.model.PlayerArtworkStyle
+import top.iwesley.lyn.music.core.model.PlayerToolbarPreferences
 import top.iwesley.lyn.music.core.model.RequestMethod
 import top.iwesley.lyn.music.core.model.UnsupportedAppStorageGateway
 import top.iwesley.lyn.music.core.model.UnsupportedAppDataLocationPlatformService
@@ -98,6 +99,7 @@ data class SettingsState(
     val navidromeMobileAudioQuality: NavidromeAudioQuality = NavidromeAudioQuality.Kbps192,
     val useAndroidExtensionDecoder: Boolean = false,
     val playerArtworkStyle: PlayerArtworkStyle = DEFAULT_PLAYER_ARTWORK_STYLE,
+    val playerToolbar: PlayerToolbarPreferences = PlayerToolbarPreferences(),
     val supportsLyricsShareFontImport: Boolean = false,
     val importedLyricsShareFonts: List<LyricsShareFontOption> = emptyList(),
     val lyricsShareFontsLoading: Boolean = false,
@@ -164,6 +166,7 @@ sealed interface SettingsIntent {
     data class NavidromeMobileAudioQualityChanged(val value: NavidromeAudioQuality) : SettingsIntent
     data class AndroidExtensionDecoderChanged(val value: Boolean) : SettingsIntent
     data class PlayerArtworkStyleChanged(val value: PlayerArtworkStyle) : SettingsIntent
+    data class PlayerToolbarChanged(val value: PlayerToolbarPreferences) : SettingsIntent
     data class ThemeSelected(val value: AppThemeId) : SettingsIntent
     data class ThemeTextPaletteSelected(val themeId: AppThemeId, val value: AppThemeTextPalette) : SettingsIntent
     data class CustomThemeColorUpdated(val role: CustomThemeColorRole, val argb: Int) : SettingsIntent
@@ -258,6 +261,7 @@ class SettingsStore(
         autoOpenPlayerOnStartup = repository.autoOpenPlayerOnStartup.value,
         minimizeWindowOnClose = repository.minimizeWindowOnClose.value,
         playerArtworkStyle = repository.playerArtworkStyle.value,
+        playerToolbar = repository.playerToolbar.value,
         currentDataRootPath = appDataLocationPlatformService.currentDataRootPath,
         pendingDataCleanupRootPath = appDataLocationPlatformService.pendingCleanupRootPath,
         supportsLyricsShareFontImport =
@@ -379,6 +383,11 @@ class SettingsStore(
         scope.launch {
             repository.playerArtworkStyle.collect { style ->
                 updateState { state -> state.copy(playerArtworkStyle = style) }
+            }
+        }
+        scope.launch {
+            repository.playerToolbar.collect { toolbar ->
+                updateState { it.copy(playerToolbar = toolbar) }
             }
         }
         scope.launch {
@@ -634,6 +643,7 @@ class SettingsStore(
                 repository.setPlayerArtworkStyle(intent.value)
                 updateState { it.copy(playerArtworkStyle = intent.value) }
             }
+            is SettingsIntent.PlayerToolbarChanged -> repository.setPlayerToolbar(intent.value)
 
             is SettingsIntent.ThemeSelected -> {
                 repository.setSelectedTheme(intent.value)

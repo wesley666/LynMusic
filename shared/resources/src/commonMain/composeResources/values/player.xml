@@ -34,4 +34,17 @@
     <string name="player_restoring_playback_description">The queue and playback position are loading in the background.</string>
     <string name="player_sleep_timer_scheduled">Timer set for %1$s</string>
     <string name="player_sleep_timer_disable">Turn off timer</string>
+    <string name="player_toolbar_title">Player toolbar</string>
+    <string name="player_toolbar_hint">Customize shortcuts on the full-screen player in portrait mode on your phone.</string>
+    <string name="player_toolbar_simple">Single row</string>
+    <string name="player_toolbar_double">Two rows</string>
+    <string name="player_toolbar_edit">Customize shortcuts</string>
+    <string name="player_toolbar_reset">Restore defaults</string>
+    <string name="player_toolbar_selected">Added %1$d/%2$d</string>
+    <string name="player_toolbar_drag_hint">Drag the handles on the right to reorder.</string>
+    <string name="player_toolbar_available">Available</string>
+    <string name="player_toolbar_add">Add %1$s</string>
+    <string name="player_toolbar_remove">Remove %1$s</string>
+    <string name="player_toolbar_move_up">Move up</string>
+    <string name="player_toolbar_move_down">Move down</string>
 </resources>

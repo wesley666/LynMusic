@@ -366,6 +366,7 @@ fun SettingsTab(
                         ) { detailModifier ->
                             when (navigation.section) {
                                 SettingsSection.General -> GeneralSettingsPane(
+                                    showPlayerToolbar = layoutProfile.isPhonePortrait,
                                     state = state,
                                     onSettingsIntent = onSettingsIntent,
                                     showHeading = false,
@@ -658,6 +659,7 @@ private fun GeneralSettingsPane(
     state: SettingsState,
     onSettingsIntent: (SettingsIntent) -> Unit,
     showHeading: Boolean,
+    showPlayerToolbar: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val shellColors = mainShellColors
@@ -1013,6 +1015,11 @@ private fun GeneralSettingsPane(
                         }
                     }
                 }
+            }
+        }
+        if (showPlayerToolbar) {
+            PlayerToolbarSettings(state.playerToolbar) { toolbar ->
+                onSettingsIntent(SettingsIntent.PlayerToolbarChanged(toolbar))
             }
         }
         if (showNavidromeAudioQualitySetting) {

@@ -34,4 +34,17 @@
     <string name="player_restoring_playback_description">播放隊列和進度會在後台繼續加載。</string>
     <string name="player_sleep_timer_scheduled">已定時 %1$s</string>
     <string name="player_sleep_timer_disable">關閉定時</string>
+    <string name="player_toolbar_title">播放頁工具列</string>
+    <string name="player_toolbar_hint">自訂手機直向播放頁的快捷操作。</string>
+    <string name="player_toolbar_simple">簡潔工具列</string>
+    <string name="player_toolbar_double">雙排工具列</string>
+    <string name="player_toolbar_edit">自訂快捷按鈕</string>
+    <string name="player_toolbar_reset">恢復預設</string>
+    <string name="player_toolbar_selected">已加入 %1$d/%2$d</string>
+    <string name="player_toolbar_drag_hint">拖曳右側控點調整排列順序。</string>
+    <string name="player_toolbar_available">可加入</string>
+    <string name="player_toolbar_add">加入%1$s</string>
+    <string name="player_toolbar_remove">移除%1$s</string>
+    <string name="player_toolbar_move_up">上移</string>
+    <string name="player_toolbar_move_down">下移</string>
 </resources>

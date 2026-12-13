@@ -150,6 +150,9 @@ import top.iwesley.lyn.music.core.model.PlaybackLoadToken
 import top.iwesley.lyn.music.core.model.PlaybackPreferencesStore
 import top.iwesley.lyn.music.core.model.PlayerArtworkStyle
 import top.iwesley.lyn.music.core.model.PlayerArtworkStylePreferencesStore
+import top.iwesley.lyn.music.core.model.PlayerToolbarMode
+import top.iwesley.lyn.music.core.model.PlayerToolbarPreferences
+import top.iwesley.lyn.music.core.model.PlayerToolbarPreferencesStore
 import top.iwesley.lyn.music.core.model.PlayerLyricsStyle
 import top.iwesley.lyn.music.core.model.PlayerLyricsStylePreferencesStore
 import top.iwesley.lyn.music.core.model.encodePlayerLyricsStyle
@@ -403,6 +406,7 @@ private fun createAndroidRuntimeGraph(
                 navidromeAudioQualityPreferencesStore = appPreferencesStore,
                 playbackDecoderPreferencesStore = appPreferencesStore,
                 playerArtworkStylePreferencesStore = appPreferencesStore,
+                playerToolbarPreferencesStore = appPreferencesStore,
                 networkConnectionTypeProvider = networkConnectionTypeProvider,
                 remoteSourceAddressSelector = remoteSourceAddressSelector,
                 librarySourceFilterPreferencesStore = appPreferencesStore,
@@ -701,6 +705,7 @@ internal class AndroidAppPreferencesStore(
     CompactPlayerLyricsPreferencesStore, DesktopLyricsPreferencesStore, DesktopLyricsPositionPreferencesStore,
     NavidromeAudioQualityPreferencesStore, LibrarySourceFilterPreferencesStore,
     LyricsShareFontPreferencesStore, PlayerLyricsStylePreferencesStore, PlaybackDecoderPreferencesStore, PlayerArtworkStylePreferencesStore,
+    PlayerToolbarPreferencesStore,
     AndroidEqualizerPreferencesStore, AutoOpenPlayerOnStartupPreferencesStore {
     private val preferences: SharedPreferences =
         context.getSharedPreferences("lynmusic.settings", Context.MODE_PRIVATE)
@@ -739,6 +744,7 @@ internal class AndroidAppPreferencesStore(
         ),
     )
     private val mutablePlayerArtworkStyle = MutableStateFlow(readPlayerArtworkStyle())
+    private val mutablePlayerToolbar = MutableStateFlow(readPlayerToolbar())
     private val mutableEqualizerEnabled = MutableStateFlow(
         preferences.getBoolean(KEY_EQUALIZER_ENABLED, false),
     )
@@ -788,6 +794,7 @@ internal class AndroidAppPreferencesStore(
                     mutableUseAndroidExtensionDecoder.value = readUseAndroidExtensionDecoder()
                 }
 
+                KEY_PLAYER_TOOLBAR_MODE, KEY_PLAYER_TOOLBAR_ACTIONS -> mutablePlayerToolbar.value = readPlayerToolbar()
                 KEY_PLAYER_ARTWORK_STYLE -> {
                     mutablePlayerArtworkStyle.value = readPlayerArtworkStyle()
                 }
@@ -849,6 +856,7 @@ internal class AndroidAppPreferencesStore(
     override val useAndroidExtensionDecoder: StateFlow<Boolean> =
         mutableUseAndroidExtensionDecoder.asStateFlow()
     override val playerArtworkStyle: StateFlow<PlayerArtworkStyle> = mutablePlayerArtworkStyle.asStateFlow()
+    override val playerToolbar: StateFlow<PlayerToolbarPreferences> = mutablePlayerToolbar.asStateFlow()
     override val equalizerEnabled: StateFlow<Boolean> = mutableEqualizerEnabled.asStateFlow()
     override val equalizerPresetName: StateFlow<String?> = mutableEqualizerPresetName.asStateFlow()
     override val equalizerBandLevels: StateFlow<Map<Int, Int>> = mutableEqualizerBandLevels.asStateFlow()
@@ -936,6 +944,14 @@ internal class AndroidAppPreferencesStore(
     override suspend fun setUseAndroidExtensionDecoder(enabled: Boolean) {
         preferences.edit().putBoolean(KEY_ANDROID_EXTENSION_DECODER_ENABLED, enabled).apply()
         mutableUseAndroidExtensionDecoder.value = enabled
+    }
+
+    override suspend fun setPlayerToolbar(preferences: PlayerToolbarPreferences) {
+        this.preferences.edit()
+            .putString(KEY_PLAYER_TOOLBAR_MODE, preferences.mode.name)
+            .putString(KEY_PLAYER_TOOLBAR_ACTIONS, preferences.actions.joinToString(",") { it.id })
+            .apply()
+        mutablePlayerToolbar.value = readPlayerToolbar()
     }
 
     override suspend fun setPlayerArtworkStyle(style: PlayerArtworkStyle) {
@@ -1098,6 +1114,14 @@ internal class AndroidAppPreferencesStore(
         return preferences.getBoolean(
             KEY_ANDROID_EXTENSION_DECODER_ENABLED,
             DEFAULT_ANDROID_EXTENSION_DECODER_ENABLED,
+        )
+    }
+
+    private fun readPlayerToolbar(): PlayerToolbarPreferences {
+        val mode = preferences.getString(KEY_PLAYER_TOOLBAR_MODE, null)
+        return PlayerToolbarPreferences(
+            mode = PlayerToolbarMode.entries.firstOrNull { it.name == mode } ?: PlayerToolbarMode.SIMPLE,
+            actions = PlayerToolbarPreferences.parseActions(preferences.getString(KEY_PLAYER_TOOLBAR_ACTIONS, null)),
         )
     }
 
@@ -3539,6 +3563,8 @@ private const val KEY_AUTO_PLAY_ON_STARTUP = "auto_play_on_startup"
 private const val KEY_AUTO_OPEN_PLAYER_ON_STARTUP = "auto_open_player_on_startup"
 private const val KEY_ANDROID_EXTENSION_DECODER_ENABLED = "android_extension_decoder_enabled"
 private const val KEY_PLAYER_ARTWORK_STYLE = "player_artwork_style"
+private const val KEY_PLAYER_TOOLBAR_MODE = "player_toolbar_mode"
+private const val KEY_PLAYER_TOOLBAR_ACTIONS = "player_toolbar_actions"
 private const val KEY_APP_DISPLAY_SCALE_PRESET = "app_display_scale_preset"
 private const val KEY_NAVIDROME_WIFI_AUDIO_QUALITY = "navidrome_wifi_audio_quality"
 private const val KEY_NAVIDROME_MOBILE_AUDIO_QUALITY = "navidrome_mobile_audio_quality"

@@ -22,6 +22,54 @@ enum class NavidromeAudioQuality(
     Kbps128(128),
 }
 
+enum class PlayerToolbarMode { SIMPLE, DOUBLE }
+
+enum class PlayerToolbarAction(val id: String) {
+    DOWNLOAD("download"),
+    ADD_TO_PLAYLIST("add_to_playlist"),
+    SPEED("speed"),
+    SLEEP_TIMER("sleep_timer"),
+    CAST("cast"),
+    LYRICS_STYLE("lyrics_style"),
+    EQUALIZER("equalizer"),
+    ARTIST("artist"),
+    ALBUM("album"),
+}
+
+const val MAX_PLAYER_TOOLBAR_ACTIONS = 5
+
+data class PlayerToolbarPreferences(
+    val mode: PlayerToolbarMode = PlayerToolbarMode.SIMPLE,
+    val actions: List<PlayerToolbarAction> = DEFAULT_ACTIONS,
+) {
+    companion object {
+        val DEFAULT_ACTIONS = listOf(
+            PlayerToolbarAction.DOWNLOAD,
+            PlayerToolbarAction.ADD_TO_PLAYLIST,
+            PlayerToolbarAction.SPEED,
+            PlayerToolbarAction.SLEEP_TIMER,
+            PlayerToolbarAction.CAST,
+        )
+
+        fun parseActions(ids: String?): List<PlayerToolbarAction> =
+            ids.orEmpty().split(',')
+                .mapNotNull { id -> PlayerToolbarAction.entries.firstOrNull { it.id == id } }
+                .distinct()
+                .take(MAX_PLAYER_TOOLBAR_ACTIONS)
+                .ifEmpty { DEFAULT_ACTIONS }
+    }
+}
+
+interface PlayerToolbarPreferencesStore {
+    val playerToolbar: StateFlow<PlayerToolbarPreferences>
+    suspend fun setPlayerToolbar(preferences: PlayerToolbarPreferences)
+}
+
+object UnsupportedPlayerToolbarPreferencesStore : PlayerToolbarPreferencesStore {
+    override val playerToolbar: StateFlow<PlayerToolbarPreferences> = MutableStateFlow(PlayerToolbarPreferences())
+    override suspend fun setPlayerToolbar(preferences: PlayerToolbarPreferences) = Unit
+}
+
 enum class PlayerArtworkStyle {
     VINYL,
     HALF_RECORD,

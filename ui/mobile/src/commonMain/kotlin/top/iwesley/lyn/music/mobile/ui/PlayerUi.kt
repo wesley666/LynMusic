@@ -44,18 +44,24 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -67,11 +73,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
-import androidx.compose.material.icons.rounded.FormatPaint
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.Cast
-import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
@@ -79,7 +82,6 @@ import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PauseCircle
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
@@ -87,7 +89,6 @@ import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Stop
-import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.AlertDialog
@@ -173,6 +174,9 @@ import top.iwesley.lyn.music.core.model.PLAYBACK_SPEED_PRESETS
 import top.iwesley.lyn.music.core.model.formatPlaybackSpeed
 import top.iwesley.lyn.music.core.model.PlaybackSnapshot
 import top.iwesley.lyn.music.core.model.PlayerArtworkStyle
+import top.iwesley.lyn.music.core.model.PlayerToolbarAction
+import top.iwesley.lyn.music.core.model.PlayerToolbarPreferences
+import top.iwesley.lyn.music.core.model.PlayerToolbarMode
 import top.iwesley.lyn.music.core.model.Track
 import top.iwesley.lyn.music.core.model.debug
 import top.iwesley.lyn.music.core.model.parseSubsonicCompatibleSongLocator
@@ -200,6 +204,7 @@ internal fun PlayerDrawerHost(
     appDisplayScalePreset: AppDisplayScalePreset,
     showCompactPlayerLyrics: Boolean,
     playerArtworkStyle: PlayerArtworkStyle,
+    playerToolbar: PlayerToolbarPreferences,
     showEqualizerEntry: Boolean,
     onOpenEqualizer: () -> Unit,
     lyricsShareThemeTokens: AppThemeTokens,
@@ -254,6 +259,7 @@ internal fun PlayerDrawerHost(
                 showCompactPlayerLyrics = showCompactPlayerLyrics,
                 playerArtworkStyle = playerArtworkStyle,
                 showEqualizerEntry = showEqualizerEntry,
+                playerToolbar = playerToolbar,
                 onOpenEqualizer = onOpenEqualizer,
                 lyricsShareThemeTokens = lyricsShareThemeTokens,
                 lyricsShareTextPalette = lyricsShareTextPalette,
@@ -916,6 +922,7 @@ internal fun resolvePlayerInfoVinylSize(
     hasCompactLyrics: Boolean,
     isPhonePortrait: Boolean = false,
     compactLyricsLineHeight: Dp = 0.dp,
+    hasShortcuts: Boolean = false,
 ): Dp {
     return if (compact) {
         val widthBound = maxWidth * (if (isPhonePortrait) 0.94f else 0.90f)
@@ -928,7 +935,7 @@ internal fun resolvePlayerInfoVinylSize(
         }
         val heightBound = (maxHeight - heightReserve).coerceAtLeast(0.dp)
         minOf(widthBound, heightBound).coerceIn(
-            minimumValue = if (reserveLyricsSpace) minOf(220.dp, heightBound, maxWidth) else 220.dp,
+            minimumValue = if (reserveLyricsSpace || hasShortcuts) minOf(220.dp, heightBound, maxWidth) else 220.dp,
             maximumValue = 400.dp,
         )
     } else {
@@ -1046,6 +1053,7 @@ private fun PlayerOverlay(
     appDisplayScalePreset: AppDisplayScalePreset,
     showCompactPlayerLyrics: Boolean,
     playerArtworkStyle: PlayerArtworkStyle,
+    playerToolbar: PlayerToolbarPreferences,
     showEqualizerEntry: Boolean,
     onOpenEqualizer: () -> Unit,
     lyricsShareThemeTokens: AppThemeTokens,
@@ -1222,6 +1230,11 @@ private fun PlayerOverlay(
                 mutableStateOf(false)
             }
             val isPhonePortrait = layoutProfile.isPhonePortrait
+            val shortcuts = if (isPhonePortrait && playerToolbar.mode == PlayerToolbarMode.DOUBLE) {
+                playerToolbar.actions
+            } else {
+                emptyList()
+            }
             if (presentation.isLyricsStyleVisible) {
                 PlayerLyricsSettingsOverlay(state, mobile = mobilePlayback && !wide, onIntent = onPlayerIntent, backdrop = lyricsSettingsBackdrop)
             }
@@ -1248,7 +1261,7 @@ private fun PlayerOverlay(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(horizontal = if (isPhonePortrait) 16.dp else 26.dp, vertical = 20.dp),
+                    .padding(horizontal = if (isPhonePortrait) 16.dp else 26.dp, vertical = PLAYER_VERTICAL_PADDING),
                 verticalArrangement = Arrangement.spacedBy(20.dp),
             ) {
                 if (!isPureMode) {
@@ -1371,6 +1384,7 @@ private fun PlayerOverlay(
                         state = state,
                         track = track,
                         artworkBitmap = null,
+                        hasShortcuts = shortcuts.isNotEmpty(),
                         isPhonePortrait = isPhonePortrait,
                         showCompactPlayerLyrics = showCompactPlayerLyrics,
                         playerArtworkStyle = playerArtworkStyle,
@@ -1446,6 +1460,7 @@ private fun PlayerOverlay(
                         mobilePlayback = mobilePlayback,
                         wide = wide,
                         isPhonePortrait = isPhonePortrait,
+                        shortcuts = shortcuts,
                         showEqualizerEntry = showPhoneEqualizerEntry,
                         onOpenEqualizer = onOpenEqualizer,
                         onOpenPlaybackSpeed = { showSpeedPicker = true },
@@ -1553,6 +1568,7 @@ internal fun resolveMobileDisplayedPlaybackBackground(
     }
 }
 
+private val PLAYER_VERTICAL_PADDING = 20.dp
 private const val PLAYER_BACKGROUND_TRANSITION_MS = 380
 private const val PLAYER_BACKGROUND_ARTWORK_SCALE = 1.04f
 private const val MOBILE_FALLBACK_BACKGROUND_FRAME_ID = "mobile-playback-background-fallback"
@@ -1562,6 +1578,7 @@ private fun MobilePlayerPrimaryPane(
     state: PlayerState,
     track: Track,
     artworkBitmap: ImageBitmap?,
+    hasShortcuts: Boolean,
     isPhonePortrait: Boolean,
     showCompactPlayerLyrics: Boolean,
     playerArtworkStyle: PlayerArtworkStyle,
@@ -1600,6 +1617,7 @@ private fun MobilePlayerPrimaryPane(
                 playerArtworkStyle = playerArtworkStyle,
                 modifier = Modifier.fillMaxSize(),
                 compact = true,
+                hasShortcuts = hasShortcuts,
                 isPhonePortrait = isPhonePortrait,
                 showCompactPlayerLyrics = showCompactPlayerLyrics,
                 compactLyricsText = displayCompactLyricsText,
@@ -1638,6 +1656,7 @@ private fun PlayerInfoPane(
     playerArtworkStyle: PlayerArtworkStyle,
     modifier: Modifier = Modifier,
     compact: Boolean = false,
+    hasShortcuts: Boolean = false,
     isPhonePortrait: Boolean = false,
     showCompactPlayerLyrics: Boolean = false,
     compactLyricsText: String? = null,
@@ -1666,6 +1685,7 @@ private fun PlayerInfoPane(
             compact = compact,
             hasCompactLyrics = showCompactPlayerLyrics,
             isPhonePortrait = isPhonePortrait,
+            hasShortcuts = hasShortcuts,
             compactLyricsLineHeight = lyricsLineHeight,
         )
         if (vinylSize > 0.dp && onPlayerIntent != null) {
@@ -1798,6 +1818,7 @@ private fun PlayerBottomControls(
     track: Track,
     mobilePlayback: Boolean,
     wide: Boolean,
+    shortcuts: List<PlayerToolbarAction>,
     isPhonePortrait: Boolean,
     showEqualizerEntry: Boolean,
     onOpenEqualizer: () -> Unit,
@@ -1847,12 +1868,63 @@ private fun PlayerBottomControls(
         val offlineUiState = LocalOfflineDownloadUiState.current
         val offlineDownload = offlineUiState.downloadsByTrackId[track.id]
         val onOfflineDownloadIntent = offlineUiState.onIntent
-        val supportsOfflineDownloadEntry = true &&
-            supportsOfflineDownload(track)
+        val supportsOfflineDownloadEntry = supportsOfflineDownload(track)
         val showOfflineDownloadEntry = supportsOfflineDownloadEntry && onOfflineDownloadIntent != null
         var isMoreSheetVisible by rememberSaveable(track.id) { mutableStateOf(false) }
         var isSleepTimerSheetVisible by rememberSaveable(track.id) { mutableStateOf(false) }
         var isOfflineDownloadSheetVisible by rememberSaveable(track.id) { mutableStateOf(false) }
+        val actions = if (isMoreSheetVisible || shortcuts.isNotEmpty()) {
+            listOf(
+                PlayerActionItem(
+                    PlayerToolbarAction.LYRICS_STYLE,
+                    "${uiString(Res.string.player_lyrics_highlight)} · ${uiString(Res.string.player_lyrics_size)} · ${uiString(Res.string.player_lyrics_font)}",
+                ) { presentation.openLyricsStyle() },
+                PlayerActionItem(
+                    PlayerToolbarAction.EQUALIZER,
+                    uiString(Res.string.player_sound_settings_title),
+                    enabled = showEqualizerEntry,
+                    onClick = onOpenEqualizer,
+                ),
+                PlayerActionItem(
+                    PlayerToolbarAction.CAST,
+                    castMessage ?: castSessionStatusText(castState).displayText(),
+                    active = castState.isCasting,
+                ) { presentation.openCast() },
+                PlayerActionItem(
+                    PlayerToolbarAction.DOWNLOAD,
+                    compactPlayerOfflineDownloadStatusLabel(offlineDownload),
+                    enabled = showOfflineDownloadEntry,
+                ) { isOfflineDownloadSheetVisible = true },
+                PlayerActionItem(
+                    PlayerToolbarAction.ARTIST,
+                    compactPlayerMoreArtistLabel(snapshot, track),
+                    enabled = artistNavigationTarget != null,
+                ) { artistNavigationTarget?.let(onOpenLibraryNavigationTarget) },
+                PlayerActionItem(
+                    PlayerToolbarAction.ALBUM,
+                    compactPlayerMoreAlbumLabel(snapshot, track),
+                    enabled = navigationTargets.albumTarget != null,
+                ) { navigationTargets.albumTarget?.let(onOpenLibraryNavigationTarget) },
+                PlayerActionItem(
+                    PlayerToolbarAction.ADD_TO_PLAYLIST,
+                    uiString(Res.string.playlist_save_action),
+                    onClick = onOpenAddToPlaylist,
+                ),
+                PlayerActionItem(
+                    PlayerToolbarAction.SPEED,
+                    formatPlaybackSpeed(snapshot.playbackSpeed),
+                    enabled = castState.canChangePlaybackSpeed,
+                    onClick = onOpenPlaybackSpeed,
+                ),
+                PlayerActionItem(
+                    PlayerToolbarAction.SLEEP_TIMER,
+                    sleepTimerStatusText(sleepTimer),
+                    active = sleepTimer.isActive,
+                ) { isSleepTimerSheetVisible = true },
+            )
+        } else {
+            emptyList()
+        }
         val mobileTopActionButtonSize = 58.dp
         val mobileTopActionIconSize = 30.dp
         val mobileBottomActionButtonSize = 62.dp
@@ -1864,10 +1936,20 @@ private fun PlayerBottomControls(
         val mobilePlayButtonSize = 76.dp
         val mobilePlayIconSize = 52.dp
         val horizontalPadding = if (isPhonePortrait) 8.dp else 12.dp
+        val bottomPadding = 5.dp
+        val navigationPadding = if (shortcuts.isNotEmpty()) {
+            // Count the existing page and control padding towards the navigation bar inset.
+            Modifier
+                .consumeWindowInsets(PaddingValues(bottom = PLAYER_VERTICAL_PADDING + bottomPadding))
+                .windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom))
+        } else {
+            Modifier
+        }
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = horizontalPadding, end = horizontalPadding, top = 12.dp, bottom = 5.dp),
+                .padding(start = horizontalPadding, end = horizontalPadding, top = 12.dp, bottom = bottomPadding)
+                .then(navigationPadding),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Row(
@@ -1959,95 +2041,58 @@ private fun PlayerBottomControls(
                     color = Color.White,
                 )
             }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                IconButton(onClick = { onPlayerIntent(PlayerIntent.CycleMode) }, modifier = Modifier.size(mobileModeButtonSize)) {
-                    Icon(
-                        imageVector = playbackModeIcon(snapshot.mode),
-                        contentDescription = null,
-                        modifier = Modifier.size(mobileModeIconSize),
-                        tint = Color.White.copy(alpha = 0.92f),
-                    )
-                }
-                IconButton(onClick = { onPlayerIntent(PlayerIntent.SkipPrevious) }, modifier = Modifier.size(mobileSkipButtonSize)) {
-                    Icon(
-                        imageVector = Icons.Rounded.SkipPrevious,
-                        contentDescription = uiString(Res.string.player_previous_track),
-                        modifier = Modifier.size(mobileSkipIconSize),
-                        tint = Color.White.copy(alpha = 0.92f),
-                    )
-                }
-                IconButton(onClick = { onPlayerIntent(PlayerIntent.TogglePlayPause) }, modifier = Modifier.size(mobilePlayButtonSize)) {
-                    Icon(
-                        imageVector = if (snapshot.isPlaying) Icons.Rounded.PauseCircle else Icons.Rounded.PlayCircle,
-                        contentDescription = null,
-                        modifier = Modifier.size(mobilePlayIconSize),
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                PlayerControlRow(centered = isPhonePortrait, minCenterWidth = mobilePlayIconSize) {
+                    IconButton(onClick = { onPlayerIntent(PlayerIntent.CycleMode) }, modifier = Modifier.size(mobileModeButtonSize)) {
+                        Icon(
+                            imageVector = playbackModeIcon(snapshot.mode),
+                            contentDescription = null,
+                            modifier = Modifier.size(mobileModeIconSize),
+                            tint = Color.White.copy(alpha = 0.92f),
+                        )
+                    }
+                    IconButton(onClick = { onPlayerIntent(PlayerIntent.SkipPrevious) }, modifier = Modifier.size(mobileSkipButtonSize)) {
+                        Icon(
+                            imageVector = Icons.Rounded.SkipPrevious,
+                            contentDescription = uiString(Res.string.player_previous_track),
+                            modifier = Modifier.size(mobileSkipIconSize),
+                            tint = Color.White.copy(alpha = 0.92f),
+                        )
+                    }
+                    IconButton(onClick = { onPlayerIntent(PlayerIntent.TogglePlayPause) }, modifier = Modifier.size(mobilePlayButtonSize)) {
+                        Icon(
+                            imageVector = if (snapshot.isPlaying) Icons.Rounded.PauseCircle else Icons.Rounded.PlayCircle,
+                            contentDescription = uiString(if (snapshot.isPlaying) Res.string.player_pause else Res.string.player_play),
+                            modifier = Modifier.size(mobilePlayIconSize),
+                            tint = Color.White.copy(alpha = 0.96f),
+                        )
+                    }
+                    IconButton(onClick = { onPlayerIntent(PlayerIntent.SkipNext) }, modifier = Modifier.size(mobileSkipButtonSize)) {
+                        Icon(
+                            imageVector = Icons.Rounded.SkipNext,
+                            contentDescription = uiString(Res.string.player_next_track),
+                            modifier = Modifier.size(mobileSkipIconSize),
+                            tint = Color.White.copy(alpha = 0.92f),
+                        )
+                    }
+                    QueueToggleButton(
+                        onClick = onOpenQueue,
                         tint = Color.White.copy(alpha = 0.96f),
+                        buttonSize = mobileBottomActionButtonSize,
+                        iconSize = mobileBottomActionIconSize,
                     )
                 }
-                IconButton(onClick = { onPlayerIntent(PlayerIntent.SkipNext) }, modifier = Modifier.size(mobileSkipButtonSize)) {
-                    Icon(
-                        imageVector = Icons.Rounded.SkipNext,
-                        contentDescription = uiString(Res.string.player_next_track),
-                        modifier = Modifier.size(mobileSkipIconSize),
-                        tint = Color.White.copy(alpha = 0.92f),
-                    )
+                if (shortcuts.isNotEmpty()) {
+                    PlayerQuickToolbar(shortcuts, actions, offlineDownload?.status)
                 }
-                QueueToggleButton(
-                    onClick = onOpenQueue,
-                    tint = Color.White.copy(alpha = 0.96f),
-                    buttonSize = mobileBottomActionButtonSize,
-                    iconSize = mobileBottomActionIconSize,
-                )
             }
         }
         if (mobilePlayback && isMoreSheetVisible) {
             CompactPlayerMoreSheet(
                 snapshot = snapshot,
                 track = track,
-                navigationTargets = navigationTargets,
+                actions = actions,
                 onDismiss = { isMoreSheetVisible = false },
-                onOpenLyricsStyle = {
-                    isMoreSheetVisible = false
-                    presentation.openLyricsStyle()
-                },
-                onOpenAddToPlaylist = {
-                    isMoreSheetVisible = false
-                    onOpenAddToPlaylist()
-                },
-                onOpenLibraryNavigationTarget = { target ->
-                    isMoreSheetVisible = false
-                    onOpenLibraryNavigationTarget(target)
-                },
-                sleepTimer = sleepTimer,
-                castState = castState,
-                castMessage = castMessage,
-                showOfflineDownload = showOfflineDownloadEntry,
-                offlineDownloadStatus = compactPlayerOfflineDownloadStatusLabel(offlineDownload),
-                onOpenOfflineDownload = {
-                    isMoreSheetVisible = false
-                    isOfflineDownloadSheetVisible = true
-                },
-                onOpenPlaybackSpeed = {
-                    isMoreSheetVisible = false
-                    onOpenPlaybackSpeed()
-                },
-                onOpenSleepTimer = {
-                    isMoreSheetVisible = false
-                    isSleepTimerSheetVisible = true
-                },
-                onOpenCast = {
-                    isMoreSheetVisible = false
-                    presentation.openCast()
-                },
-                showEqualizerEntry = showEqualizerEntry,
-                onOpenEqualizer = {
-                    isMoreSheetVisible = false
-                    onOpenEqualizer()
-                },
             )
         }
         if (mobilePlayback && isCastSheetVisible) {
@@ -2301,28 +2346,12 @@ private fun CompactPlayerMoreButton(
 private fun CompactPlayerMoreSheet(
     snapshot: PlaybackSnapshot,
     track: Track,
-    navigationTargets: PlaybackLibraryNavigationTargets,
-    sleepTimer: SleepTimerState,
-    castState: CastSessionState,
-    castMessage: String?,
+    actions: List<PlayerActionItem>,
     onDismiss: () -> Unit,
-    onOpenLyricsStyle: () -> Unit,
-    onOpenAddToPlaylist: () -> Unit,
-    showOfflineDownload: Boolean,
-    offlineDownloadStatus: String,
-    onOpenOfflineDownload: () -> Unit,
-    onOpenPlaybackSpeed: () -> Unit,
-    onOpenSleepTimer: () -> Unit,
-    onOpenCast: () -> Unit,
-    onOpenLibraryNavigationTarget: (LibraryNavigationTarget) -> Unit,
-    showEqualizerEntry: Boolean,
-    onOpenEqualizer: () -> Unit,
 ) {
     val shellColors = mainShellColors
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val appDensity = LocalDensity.current
-    val artistTarget = navigationTargets.artistTarget
-    val albumTarget = navigationTargets.albumTarget
     val technicalSummary = formatTrackTechnicalSummary(track)
     val currentPlaybackAudioQuality = run {
         formatAndroidCurrentPlaybackAudioQuality(
@@ -2387,95 +2416,31 @@ private fun CompactPlayerMoreSheet(
                         .verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    CompactPlayerMoreSheetRow(
-                        icon = Icons.Rounded.FormatPaint,
-                        title = uiString(Res.string.player_lyrics_style),
-                        value = "${uiString(Res.string.player_lyrics_highlight)} · ${uiString(Res.string.player_lyrics_size)} · ${uiString(Res.string.player_lyrics_font)}",
-                        enabled = true,
-                        onClick = onOpenLyricsStyle,
-                        verticalPadding = 10.dp,
-                    )
-                    currentPlaybackAudioQuality?.let { qualityText ->
+                    actions.forEach { item ->
+                        if (!item.visibleInMenu) return@forEach
                         CompactPlayerMoreSheetRow(
-                            icon = Icons.Rounded.GraphicEq,
-                            title = uiString(Res.string.player_current_quality_label),
-                            value = qualityText,
-                            enabled = true,
-                            clickable = false,
-                            onClick = {},
+                            icon = item.action.icon,
+                            title = uiString(item.action.label),
+                            value = item.detail,
+                            enabled = item.enabled,
+                            onClick = {
+                                onDismiss()
+                                item.onClick()
+                            },
                             verticalPadding = 10.dp,
                         )
+                        if (item.action == PlayerToolbarAction.LYRICS_STYLE && currentPlaybackAudioQuality != null) {
+                            CompactPlayerMoreSheetRow(
+                                icon = Icons.Rounded.GraphicEq,
+                                title = uiString(Res.string.player_current_quality_label),
+                                value = currentPlaybackAudioQuality,
+                                enabled = true,
+                                clickable = false,
+                                onClick = {},
+                                verticalPadding = 10.dp,
+                            )
+                        }
                     }
-                    if (showEqualizerEntry) {
-                        CompactPlayerMoreSheetRow(
-                            icon = Icons.Rounded.GraphicEq,
-                            title = uiString(Res.string.settings_equalizer_title),
-                            value = uiString(Res.string.player_sound_settings_title),
-                            enabled = true,
-                            onClick = onOpenEqualizer,
-                            verticalPadding = 10.dp,
-                        )
-                    }
-                    CompactPlayerMoreSheetRow(
-                        icon = Icons.Rounded.Cast,
-                        title = uiString(Res.string.player_cast_action),
-                        value = castMessage ?: castSessionStatusText(castState).displayText(),
-                        enabled = true,
-                        onClick = onOpenCast,
-                        verticalPadding = 10.dp,
-                    )
-                    if (showOfflineDownload) {
-                        CompactPlayerMoreSheetRow(
-                            icon = Icons.Rounded.Download,
-                            title = uiString(Res.string.player_offline_downloads_title),
-                            value = offlineDownloadStatus,
-                            enabled = true,
-                            onClick = onOpenOfflineDownload,
-                            verticalPadding = 10.dp,
-                        )
-                    }
-                    CompactPlayerMoreSheetRow(
-                        icon = Icons.Rounded.Person,
-                        title = uiString(Res.string.common_artist),
-                        value = compactPlayerMoreArtistLabel(snapshot, track),
-                        enabled = artistTarget != null,
-                        onClick = { artistTarget?.let(onOpenLibraryNavigationTarget) },
-                        verticalPadding = 10.dp,
-                    )
-                    CompactPlayerMoreSheetRow(
-                        icon = Icons.Rounded.Album,
-                        title = uiString(Res.string.library_albums_title),
-                        value = compactPlayerMoreAlbumLabel(snapshot, track),
-                        enabled = albumTarget != null,
-                        onClick = { albumTarget?.let(onOpenLibraryNavigationTarget) },
-                        verticalPadding = 10.dp,
-                    )
-                    CompactPlayerMoreSheetRow(
-                        icon = Icons.Rounded.Add,
-                        title = uiString(Res.string.playlist_add_track),
-                        value = uiString(Res.string.playlist_save_action),
-                        enabled = true,
-                        onClick = onOpenAddToPlaylist,
-                        verticalPadding = 10.dp,
-                    )
-                    if (castState.canChangePlaybackSpeed) {
-                        CompactPlayerMoreSheetRow(
-                            icon = Icons.Rounded.Speed,
-                            title = uiString(Res.string.player_playback_speed),
-                            value = formatPlaybackSpeed(snapshot.playbackSpeed),
-                            enabled = true,
-                            onClick = onOpenPlaybackSpeed,
-                            verticalPadding = 10.dp,
-                        )
-                    }
-                    CompactPlayerMoreSheetRow(
-                        icon = Icons.Rounded.Timer,
-                        title = uiString(Res.string.player_sleep_timer_title),
-                        value = sleepTimerStatusText(sleepTimer),
-                        enabled = true,
-                        onClick = onOpenSleepTimer,
-                        verticalPadding = 10.dp,
-                    )
                 }
             }
         }
@@ -2719,7 +2684,7 @@ private fun SleepTimerBottomSheet(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun PlayerOptionBottomSheet(
+internal fun PlayerOptionBottomSheet(
     onDismiss: () -> Unit,
     content: @Composable (Modifier) -> Unit,
 ) {

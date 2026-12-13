@@ -58,6 +58,9 @@ import top.iwesley.lyn.music.core.model.LyricsSourceDefinition
 import top.iwesley.lyn.music.core.model.LynMusicUpdateLinks
 import top.iwesley.lyn.music.core.model.NavidromeAudioQuality
 import top.iwesley.lyn.music.core.model.PlayerArtworkStyle
+import top.iwesley.lyn.music.core.model.PlayerToolbarPreferences
+import top.iwesley.lyn.music.core.model.PlayerToolbarAction
+import top.iwesley.lyn.music.core.model.PlayerToolbarMode
 import top.iwesley.lyn.music.core.model.RequestMethod
 import top.iwesley.lyn.music.core.model.VlcPathPickerPlatformService
 import top.iwesley.lyn.music.core.model.WorkflowLyricsConfig
@@ -838,6 +841,26 @@ class SettingsStoreTest : UiResourceTest() {
         assertFalse(store.state.value.useAndroidExtensionDecoder)
         assertFalse(repository.currentUseAndroidExtensionDecoder())
         scope.cancel()
+    }
+
+    @Test
+    fun playerToolbarPreservesCustomOrderWhenSwitchingModes() = runTest {
+        val repository = FakeSettingsRepository()
+        val store = SettingsStore(repository, backgroundScope)
+        val custom = PlayerToolbarPreferences(
+            PlayerToolbarMode.DOUBLE,
+            listOf(PlayerToolbarAction.ALBUM, PlayerToolbarAction.SPEED),
+        )
+        assertLocalizedEquals(PlayerToolbarPreferences(), store.state.value.playerToolbar)
+        store.dispatch(SettingsIntent.PlayerToolbarChanged(custom))
+        runCurrent()
+        assertLocalizedEquals(custom, store.state.value.playerToolbar)
+        store.dispatch(SettingsIntent.PlayerToolbarChanged(custom.copy(mode = PlayerToolbarMode.SIMPLE)))
+        runCurrent()
+        assertLocalizedEquals(custom.actions, repository.playerToolbar.value.actions)
+        val reopened = SettingsStore(repository, backgroundScope)
+        assertLocalizedEquals(PlayerToolbarMode.SIMPLE, reopened.state.value.playerToolbar.mode)
+        assertLocalizedEquals(custom.actions, reopened.state.value.playerToolbar.actions)
     }
 
     @Test
@@ -2264,6 +2287,7 @@ private class FakeSettingsRepository(
     private val mutableMinimizeWindowOnClose = MutableStateFlow(minimizeWindowOnClose)
     private val mutableUseAndroidExtensionDecoder = MutableStateFlow(useAndroidExtensionDecoder)
     private val mutablePlayerArtworkStyle = MutableStateFlow(playerArtworkStyle)
+    override val playerToolbar = MutableStateFlow(PlayerToolbarPreferences())
     private val mutableAppDisplayScalePreset = MutableStateFlow(appDisplayScalePreset)
     private val mutableNavidromeWifiAudioQuality = MutableStateFlow(navidromeWifiAudioQuality)
     private val mutableNavidromeMobileAudioQuality = MutableStateFlow(navidromeMobileAudioQuality)
@@ -2354,6 +2378,10 @@ private class FakeSettingsRepository(
 
     override suspend fun setUseAndroidExtensionDecoder(enabled: Boolean) {
         mutableUseAndroidExtensionDecoder.value = enabled
+    }
+
+    override suspend fun setPlayerToolbar(preferences: PlayerToolbarPreferences) {
+        playerToolbar.value = preferences
     }
 
     override suspend fun setPlayerArtworkStyle(style: PlayerArtworkStyle) {
