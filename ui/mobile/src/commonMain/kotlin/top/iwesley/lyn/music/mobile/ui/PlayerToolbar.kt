@@ -41,6 +41,9 @@ import top.iwesley.lyn.music.core.model.PlayerToolbarAction
 import top.iwesley.lyn.music.resources.*
 import top.iwesley.lyn.music.uiString
 
+internal val PHONE_PLAYER_CONTROLS_PADDING = 24.dp
+private val OUTER_BUTTON_CENTER_INSET = 42.dp
+
 internal val PlayerToolbarAction.label: StringResource
     get() = when (this) {
         PlayerToolbarAction.DOWNLOAD -> Res.string.player_offline_downloads_title
@@ -90,15 +93,22 @@ internal fun PlayerControlRow(
         return
     }
 
-    // Measure each button within its own slot. Round positions only after finding the
-    // slot centers, so an odd pixel remainder cannot push the middle button sideways.
+    // Keep the original button sizes even when the five centers span a wider area.
     Layout(content = content, modifier = Modifier.fillMaxWidth()) { measurables, constraints ->
         val width = constraints.maxWidth
         val count = measurables.size
         val middle = if (count % 2 == 1) count / 2 else -1
-        val slot = width.toFloat() / count.coerceAtLeast(1)
-        val centerWidth = maxOf(slot, minCenterWidth.roundToPx().toFloat()).coerceAtMost(width.toFloat())
-        val sideWidth = if (middle > 0) (width - centerWidth) / (count - 1) else slot
+        val contentWidth = (width - 2 * PHONE_PLAYER_CONTROLS_PADDING.roundToPx()).coerceAtLeast(0)
+        val slot = contentWidth.toFloat() / count.coerceAtLeast(1)
+        val centerWidth = maxOf(slot, minCenterWidth.roundToPx().toFloat()).coerceAtMost(contentWidth.toFloat())
+        val sideWidth = if (middle > 0) (contentWidth - centerWidth) / (count - 1) else slot
+        val spacing = if (count == 5) {
+            // On narrow screens, move both rows out together to keep touch targets separate.
+            val minSpacing = minOf(48.dp.toPx(), width.toFloat() / count)
+            ((width - 2 * OUTER_BUTTON_CENTER_INSET.toPx()) / (count - 1)).coerceAtLeast(minSpacing)
+        } else {
+            slot
+        }
         val buttons = measurables.mapIndexed { index, measurable ->
             val available = if (index == middle) centerWidth else sideWidth
             measurable.measure(constraints.copy(minWidth = 0, maxWidth = available.toInt()))
@@ -106,11 +116,7 @@ internal fun PlayerControlRow(
         val height = buttons.maxOfOrNull { it.height } ?: constraints.minHeight
         layout(width, height) {
             buttons.forEachIndexed { index, button ->
-                val center = when {
-                    index == middle -> width / 2f
-                    index < count / 2 -> (index + 0.5f) * sideWidth
-                    else -> width - (count - index - 0.5f) * sideWidth
-                }
+                val center = width / 2f + (index - (count - 1) / 2f) * spacing
                 button.placeRelative((center - button.width / 2f).roundToInt(), (height - button.height) / 2)
             }
         }

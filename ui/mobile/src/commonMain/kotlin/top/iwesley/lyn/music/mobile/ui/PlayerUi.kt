@@ -114,6 +114,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -1258,15 +1259,18 @@ private fun PlayerOverlay(
                     "platform=${platform.name} maxWidth=$maxWidth maxHeight=$maxHeight orientation=${layoutProfile.orientation} wide=$wide useTapToRevealLyrics=$useTapToRevealLyrics"
                 }
             }
+            // Phone controls use the full width so the outer buttons keep their touch targets.
+            val contentModifier = Modifier.fillMaxWidth()
+                .padding(horizontal = if (isPhonePortrait) 16.dp else 0.dp)
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(horizontal = if (isPhonePortrait) 16.dp else 26.dp, vertical = PLAYER_VERTICAL_PADDING),
+                    .padding(horizontal = if (isPhonePortrait) 0.dp else 26.dp, vertical = PLAYER_VERTICAL_PADDING),
                 verticalArrangement = Arrangement.spacedBy(20.dp),
             ) {
                 if (!isPureMode) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = contentModifier,
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
@@ -1389,9 +1393,7 @@ private fun PlayerOverlay(
                         showCompactPlayerLyrics = showCompactPlayerLyrics,
                         playerArtworkStyle = playerArtworkStyle,
                         onPlayerIntent = onPlayerIntent,
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxWidth(),
+                        modifier = contentModifier.weight(1f),
                     )
                 } else if (wide) {
                     Row(
@@ -1930,12 +1932,14 @@ private fun PlayerBottomControls(
         val mobileBottomActionButtonSize = 62.dp
         val mobileBottomActionIconSize = 32.dp
         val mobileModeButtonSize = 54.dp
-        val mobileModeIconSize = 26.dp
+        val mobileModeIconSize = if (isPhonePortrait) 28.dp else 26.dp
         val mobileSkipButtonSize = 58.dp
-        val mobileSkipIconSize = 32.dp
+        val mobileSkipIconSize = if (isPhonePortrait) 36.dp else 32.dp
         val mobilePlayButtonSize = 76.dp
-        val mobilePlayIconSize = 52.dp
-        val horizontalPadding = if (isPhonePortrait) 8.dp else 12.dp
+        val mobilePlayIconSize = if (isPhonePortrait) 60.dp else 52.dp
+        val horizontalPadding = if (isPhonePortrait) 0.dp else 12.dp
+        val detailsModifier = Modifier.fillMaxWidth()
+            .padding(horizontal = if (isPhonePortrait) PHONE_PLAYER_CONTROLS_PADDING else 0.dp)
         val bottomPadding = 5.dp
         val navigationPadding = if (shortcuts.isNotEmpty()) {
             // Count the existing page and control padding towards the navigation bar inset.
@@ -1953,7 +1957,7 @@ private fun PlayerBottomControls(
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = detailsModifier,
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.Bottom,
             ) {
@@ -1963,17 +1967,29 @@ private fun PlayerBottomControls(
                         .padding(end = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    Text(
-                        text = snapshot.currentDisplayTitle,
-                        style = MaterialTheme.typography.headlineSmall.copy(
-                            fontSize = 20.sp,
-                            lineHeight = 28.sp,
-                        ),
-                        fontWeight = FontWeight.ExtraBold,
-                        color = Color.White.copy(alpha = 0.96f),
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    val title = snapshot.currentDisplayTitle
+                    val displayTitle = remember(title, isPhonePortrait) {
+                        if (isPhonePortrait) title.lineSequence().joinToString(" ") else title
+                    }
+                    key(track.id, displayTitle) {
+                        Text(
+                            text = displayTitle,
+                            modifier = if (isPhonePortrait) {
+                                Modifier.basicMarquee(iterations = Int.MAX_VALUE)
+                            } else {
+                                Modifier
+                            },
+                            style = MaterialTheme.typography.headlineSmall.copy(
+                                fontSize = 20.sp,
+                                lineHeight = 28.sp,
+                            ),
+                            fontWeight = FontWeight.ExtraBold,
+                            color = Color.White.copy(alpha = 0.96f),
+                            maxLines = if (isPhonePortrait) 1 else 2,
+                            softWrap = !isPhonePortrait,
+                            overflow = if (isPhonePortrait) TextOverflow.Clip else TextOverflow.Ellipsis,
+                        )
+                    }
                     Text(
                         text = snapshot.currentDisplayArtistName ?: uiString(Res.string.common_unknown_artist),
                         modifier = if (artistNavigationTarget != null) {
@@ -2019,14 +2035,12 @@ private fun PlayerBottomControls(
             PlaybackProgress(
                 snapshot = snapshot,
                 onPlayerIntent = onPlayerIntent,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 4.dp),
+                modifier = detailsModifier.padding(horizontal = 4.dp),
                 showTimeLabels = false,
                 floating = true,
             )
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = detailsModifier,
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -2042,7 +2056,8 @@ private fun PlayerBottomControls(
                 )
             }
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                PlayerControlRow(centered = isPhonePortrait, minCenterWidth = mobilePlayIconSize) {
+                // Keep the original touch targets when the larger play icon has to shrink.
+                PlayerControlRow(centered = isPhonePortrait, minCenterWidth = 52.dp) {
                     IconButton(onClick = { onPlayerIntent(PlayerIntent.CycleMode) }, modifier = Modifier.size(mobileModeButtonSize)) {
                         Icon(
                             imageVector = playbackModeIcon(snapshot.mode),

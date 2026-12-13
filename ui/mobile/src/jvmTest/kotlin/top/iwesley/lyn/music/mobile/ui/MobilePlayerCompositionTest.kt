@@ -47,7 +47,9 @@ class MobilePlayerCompositionTest {
             val centers = labels.map(ui::center)
             ui.capture("player-toolbar-double")
             assertTrue(centers.first().y > ui.center("Next song").y)
-            assertTrue(centers.zipWithNext().all { (a, b) -> kotlin.math.abs(b.x - a.x - 62.4f) <= 1f })
+            centers.forEachIndexed { index, button ->
+                assertEquals(42f + index * 69f, button.x, 0.5f)
+            }
             assertTrue(ui.disabled("Offline downloads"))
             ui.click("Playback speed")
             ui.performAction("1.5×")
@@ -69,10 +71,16 @@ class MobilePlayerCompositionTest {
                 Fixture(width, 800, toolbar = PlayerToolbarPreferences(mode)).use { ui ->
                     val center = width / 2f
                     assertEquals(center, ui.center("Play").x, 0.5f)
+                    assertEquals((42f + center) / 2f, ui.center("Previous song").x, 0.5f)
                     assertEquals(width.toFloat(), ui.center("Previous song").x + ui.center("Next song").x, 1f)
+                    assertEquals(width - 42f, ui.center("Play queue").x, 0.5f)
                     assertTrue(ui.controlWidth("Play queue") >= 32f)
                     if (mode == PlayerToolbarMode.DOUBLE) {
+                        assertEquals(42f, ui.center("Offline downloads").x, 0.5f)
+                        assertEquals(ui.center("Previous song").x, ui.center("Add to playlist").x, 1f)
                         assertEquals(center, ui.center("Playback speed").x, 0.5f)
+                        assertEquals(ui.center("Next song").x, ui.center("Sleep timer").x, 1f)
+                        assertEquals(ui.center("Play queue").x, ui.center("Cast").x, 1f)
                     }
                     ui.click("Play")
                     assertEquals(PlayerIntent.TogglePlayPause, ui.intents.last())
@@ -108,7 +116,13 @@ class MobilePlayerCompositionTest {
                 assertEquals(180f, middle, 0.5f)
                 val cellWidth = (360 - 2 * 29f) / count
                 centers.forEachIndexed { index, center ->
-                    assertTrue(kotlin.math.abs(center.x - (29 + (index + 0.5f) * cellWidth)) <= 1.5f)
+                    val expected = if (count == 5) {
+                        val edge = 42f * large.density
+                        edge + index * (360 - 2 * edge) / 4
+                    } else {
+                        29f + (index + 0.5f) * cellWidth
+                    }
+                    assertEquals(expected, center.x, 1f)
                 }
                 if (count == 5) {
                     ui.click("Playback speed")
