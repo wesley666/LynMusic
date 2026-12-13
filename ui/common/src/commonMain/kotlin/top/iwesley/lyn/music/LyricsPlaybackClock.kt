@@ -12,6 +12,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.currentStateAsState
 import top.iwesley.lyn.music.domain.EnhancedLyricsDisplayLine
+import kotlin.math.roundToLong
 import kotlin.time.TimeSource
 
 private const val LYRICS_EXTRAPOLATION_LIMIT_MS = 500L
@@ -23,20 +24,27 @@ internal class LyricsPlaybackClock(
     initialPositionMs: Long,
     initialIsPlaying: Boolean,
     initialReportAtMs: Long,
+    initialPlaybackSpeed: Float = 1f,
 ) {
     var positionMs by mutableLongStateOf(initialPositionMs)
         private set
     private var reportedPositionMs = initialPositionMs
+    private var anchorPositionMs = initialPositionMs
+    private var playbackSpeed = initialPlaybackSpeed
     private var reportedAtMs = initialReportAtMs
     private var isPlaying = initialIsPlaying
     private var presentationActive = false
 
-    fun report(positionMs: Long, playing: Boolean, nowMs: Long) {
-        if (reportedPositionMs == positionMs && isPlaying == playing) return
+    fun report(positionMs: Long, playing: Boolean, nowMs: Long, speed: Float = playbackSpeed) {
+        val sameReport = reportedPositionMs == positionMs && isPlaying == playing
+        if (sameReport && playbackSpeed == speed) return
+        // A speed-only update must not retroactively rescale time since the last report.
+        anchorPositionMs = if (sameReport) extrapolatedPosition(nowMs) else positionMs
         reportedPositionMs = positionMs
         reportedAtMs = nowMs
         isPlaying = playing
-        show(positionMs)
+        playbackSpeed = speed
+        show(anchorPositionMs)
     }
 
     fun setPresentationActive(active: Boolean, nowMs: Long) {
@@ -52,8 +60,8 @@ internal class LyricsPlaybackClock(
     fun canExtrapolate(nowMs: Long): Boolean =
         isPlaying && (nowMs - reportedAtMs).coerceAtLeast(0L) < LYRICS_EXTRAPOLATION_LIMIT_MS
 
-    private fun extrapolatedPosition(nowMs: Long): Long = reportedPositionMs + if (isPlaying) {
-        (nowMs - reportedAtMs).coerceIn(0L, LYRICS_EXTRAPOLATION_LIMIT_MS)
+    private fun extrapolatedPosition(nowMs: Long): Long = anchorPositionMs + if (isPlaying) {
+        ((nowMs - reportedAtMs).coerceIn(0L, LYRICS_EXTRAPOLATION_LIMIT_MS) * playbackSpeed).roundToLong()
     } else {
         0L
     }
@@ -98,7 +106,7 @@ internal fun rememberLyricsPlaybackClock(
         state.trackId, state.trackSourceId, usingCast, sourceKey,
         state.lyricsVersion, lyrics?.rawPayload, lyrics?.lines, offsetMs, state.lyricsUserOffsetMs, origin,
     ) {
-        LyricsPlaybackClock(state.positionMs, state.isPlaying, origin.elapsedNow().inWholeMilliseconds)
+        LyricsPlaybackClock(state.positionMs, state.isPlaying, origin.elapsedNow().inWholeMilliseconds, state.playbackSpeed)
     }
     val lifecycleState by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
     val presentationActive = isLineVisible && lifecycleState.isAtLeast(Lifecycle.State.STARTED) && !isBrowsing
@@ -110,10 +118,10 @@ internal fun rememberLyricsPlaybackClock(
         isLifecycleVisible = lifecycleState.isAtLeast(Lifecycle.State.STARTED),
         isBrowsing = isBrowsing,
     )
-    LaunchedEffect(clock, state.positionMs, state.isPlaying, enabled, presentationActive, line) {
+    LaunchedEffect(clock, state.positionMs, state.isPlaying, state.playbackSpeed, enabled, presentationActive, line) {
         val nowMs = origin.elapsedNow().inWholeMilliseconds
         // Apply the report before checking the old anchor's limit. This also restarts a stalled clock.
-        clock.report(state.positionMs, state.isPlaying, nowMs)
+        clock.report(state.positionMs, state.isPlaying, nowMs, state.playbackSpeed)
         clock.setPresentationActive(presentationActive, nowMs)
         if (!enabled) return@LaunchedEffect
         clock.tick(origin.elapsedNow().inWholeMilliseconds)

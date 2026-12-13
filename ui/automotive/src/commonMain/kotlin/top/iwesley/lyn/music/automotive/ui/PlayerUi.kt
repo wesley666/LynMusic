@@ -40,6 +40,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -61,6 +62,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -85,6 +87,7 @@ import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.AlertDialog
@@ -163,6 +166,8 @@ import top.iwesley.lyn.music.core.model.OfflineDownload
 import top.iwesley.lyn.music.core.model.OfflineDownloadStatus
 import top.iwesley.lyn.music.core.model.PlatformDescriptor
 import top.iwesley.lyn.music.core.model.PlaybackAudioFormat
+import top.iwesley.lyn.music.core.model.PLAYBACK_SPEED_PRESETS
+import top.iwesley.lyn.music.core.model.formatPlaybackSpeed
 import top.iwesley.lyn.music.core.model.PlaybackSnapshot
 import top.iwesley.lyn.music.core.model.PlayerArtworkStyle
 import top.iwesley.lyn.music.core.model.Track
@@ -173,6 +178,7 @@ import top.iwesley.lyn.music.core.model.trackArtworkCacheKey
 import top.iwesley.lyn.music.feature.offline.OfflineDownloadIntent
 import top.iwesley.lyn.music.feature.player.PlayerIntent
 import top.iwesley.lyn.music.feature.player.PlayerState
+import top.iwesley.lyn.music.feature.player.canChangePlaybackSpeed
 import top.iwesley.lyn.music.feature.player.SLEEP_TIMER_PRESET_MINUTES
 import top.iwesley.lyn.music.feature.player.SleepTimerState
 import top.iwesley.lyn.music.feature.player.normalizeSleepTimerMinutes
@@ -1257,6 +1263,8 @@ private fun PlayerOverlay(
             val currentMenuTrackKey by rememberUpdatedState(menuTrackKey)
             var isMenuTrackActive by remember(menuHost, menuTrackKey) { mutableStateOf(true) }
             var isMoreSheetVisible by remember(menuHost, menuTrackKey) { mutableStateOf(false) }
+            val canChangeSpeed = state.castState.canChangePlaybackSpeed
+            var isSpeedSheetVisible by remember(menuHost, menuTrackKey, canChangeSpeed) { mutableStateOf(false) }
             var isSleepTimerSheetVisible by remember(menuHost, menuTrackKey) { mutableStateOf(false) }
             var isOfflineDownloadSheetVisible by remember(menuHost, menuTrackKey) { mutableStateOf(false) }
             fun isCurrentMenuHost() = isMenuHostActive && presentation.isExpanded && currentMenuHost === menuHost
@@ -1274,6 +1282,7 @@ private fun PlayerOverlay(
                 onDispose {
                     isMenuTrackActive = false
                     isMoreSheetVisible = false
+                    isSpeedSheetVisible = false
                     isSleepTimerSheetVisible = false
                     isOfflineDownloadSheetVisible = false
                 }
@@ -1484,6 +1493,7 @@ private fun PlayerOverlay(
                             if (currentShowOfflineDownloadEntry) isOfflineDownloadSheetVisible = true
                         }
                     },
+                    onOpenPlaybackSpeed = { completeMoreAction { isSpeedSheetVisible = true } },
                     onOpenSleepTimer = { completeMoreAction { isSleepTimerSheetVisible = true } },
                     onOpenCast = { completeMoreAction { presentation.openCast() } },
                     showEqualizerEntry = showEqualizerEntry,
@@ -1513,6 +1523,18 @@ private fun PlayerOverlay(
                         }
                     },
                     onDismiss = { isOfflineDownloadSheetVisible = false },
+                )
+            }
+            if (isSpeedSheetVisible && canChangeSpeed && isCurrentMenuTrack()) {
+                PlaybackSpeedBottomSheet(
+                    speed = snapshot.playbackSpeed,
+                    onDismiss = { isSpeedSheetVisible = false },
+                    onSelect = { speed ->
+                        if (isSpeedSheetVisible && isCurrentMenuTrack()) {
+                            isSpeedSheetVisible = false
+                            onPlayerIntent(PlayerIntent.SetPlaybackSpeed(speed))
+                        }
+                    },
                 )
             }
             if (isSleepTimerSheetVisible && isCurrentMenuTrack()) {
@@ -2252,6 +2274,7 @@ private fun CompactPlayerMoreSheet(
     showOfflineDownload: Boolean,
     offlineDownloadStatus: String,
     onOpenOfflineDownload: () -> Unit,
+    onOpenPlaybackSpeed: () -> Unit,
     onOpenSleepTimer: () -> Unit,
     onOpenCast: () -> Unit,
     onOpenLibraryNavigationTarget: (LibraryNavigationTarget) -> Unit,
@@ -2403,6 +2426,16 @@ private fun CompactPlayerMoreSheet(
                         onClick = onOpenAddToPlaylist,
                         verticalPadding = 10.dp,
                     )
+                    if (castState.canChangePlaybackSpeed) {
+                        CompactPlayerMoreSheetRow(
+                            icon = Icons.Rounded.Speed,
+                            title = uiString(Res.string.player_playback_speed),
+                            value = formatPlaybackSpeed(snapshot.playbackSpeed),
+                            enabled = true,
+                            onClick = onOpenPlaybackSpeed,
+                            verticalPadding = 10.dp,
+                        )
+                    }
                     CompactPlayerMoreSheetRow(
                         icon = Icons.Rounded.Timer,
                         title = uiString(Res.string.player_sleep_timer_title),
@@ -2589,13 +2622,71 @@ private fun TrackOfflineDownloadBottomSheet(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun PlaybackSpeedBottomSheet(
+    speed: Float,
+    onDismiss: () -> Unit,
+    onSelect: (Float) -> Unit,
+) {
+    PlayerOptionBottomSheet(onDismiss) { modifier ->
+        Column(modifier, verticalArrangement = Arrangement.spacedBy(18.dp)) {
+            Text(
+                text = uiString(Res.string.player_playback_speed),
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+            )
+            val colors = MaterialTheme.colorScheme
+            FlowRow(
+                modifier = Modifier.fillMaxWidth().selectableGroup(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                maxItemsInEachRow = 4,
+            ) {
+                PLAYBACK_SPEED_PRESETS.forEach { preset ->
+                    val selected = speed == preset
+                    Surface(
+                        selected = selected,
+                        onClick = { onSelect(preset) },
+                        shape = RoundedCornerShape(20.dp),
+                        color = if (selected) colors.primary else colors.onSurface.copy(alpha = 0.08f),
+                        contentColor = if (selected) colors.onPrimary else colors.onSurface,
+                    ) {
+                        Box(Modifier.widthIn(min = 112.dp).heightIn(min = 64.dp).padding(12.dp), Alignment.Center) {
+                            Text(
+                                text = formatPlaybackSpeed(preset),
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun SleepTimerBottomSheet(
     sleepTimer: SleepTimerState,
     onDismiss: () -> Unit,
     onStartTimer: (Int) -> Unit,
     onCancelTimer: () -> Unit,
+) {
+    PlayerOptionBottomSheet(onDismiss) { modifier ->
+        SleepTimerPickerContent(
+            sleepTimer = sleepTimer,
+            onStartTimer = onStartTimer,
+            onCancelTimer = onCancelTimer,
+            modifier = modifier,
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun PlayerOptionBottomSheet(
+    onDismiss: () -> Unit,
+    content: @Composable (Modifier) -> Unit,
 ) {
     val shellColors = mainShellColors
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -2620,11 +2711,8 @@ private fun SleepTimerBottomSheet(
         },
     ) {
         CompositionLocalProvider(LocalDensity provides appDensity) {
-            SleepTimerPickerContent(
-                sleepTimer = sleepTimer,
-                onStartTimer = onStartTimer,
-                onCancelTimer = onCancelTimer,
-                modifier = Modifier
+            content(
+                Modifier
                     .fillMaxWidth()
                     .navigationBarsPadding()
                     .imePadding()

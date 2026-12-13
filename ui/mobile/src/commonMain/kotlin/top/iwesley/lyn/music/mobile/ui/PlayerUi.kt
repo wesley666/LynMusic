@@ -40,6 +40,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -61,6 +62,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -85,6 +87,7 @@ import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.AlertDialog
@@ -137,6 +140,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -164,6 +169,8 @@ import top.iwesley.lyn.music.core.model.OfflineDownload
 import top.iwesley.lyn.music.core.model.OfflineDownloadStatus
 import top.iwesley.lyn.music.core.model.PlatformDescriptor
 import top.iwesley.lyn.music.core.model.PlaybackAudioFormat
+import top.iwesley.lyn.music.core.model.PLAYBACK_SPEED_PRESETS
+import top.iwesley.lyn.music.core.model.formatPlaybackSpeed
 import top.iwesley.lyn.music.core.model.PlaybackSnapshot
 import top.iwesley.lyn.music.core.model.PlayerArtworkStyle
 import top.iwesley.lyn.music.core.model.Track
@@ -174,6 +181,7 @@ import top.iwesley.lyn.music.core.model.trackArtworkCacheKey
 import top.iwesley.lyn.music.feature.offline.OfflineDownloadIntent
 import top.iwesley.lyn.music.feature.player.PlayerIntent
 import top.iwesley.lyn.music.feature.player.PlayerState
+import top.iwesley.lyn.music.feature.player.canChangePlaybackSpeed
 import top.iwesley.lyn.music.feature.player.SLEEP_TIMER_PRESET_MINUTES
 import top.iwesley.lyn.music.feature.player.SleepTimerState
 import top.iwesley.lyn.music.feature.player.normalizeSleepTimerMinutes
@@ -1209,6 +1217,10 @@ private fun PlayerOverlay(
             val mobilePlayback = true
             val immersiveDesktopTrafficLightsInset = 0.dp
             val wide = layoutProfile.isExpandedLayout
+            val canChangeSpeed = state.castState.canChangePlaybackSpeed
+            var showSpeedPicker by rememberSaveable(track.id, canChangeSpeed, presentation.isExpanded) {
+                mutableStateOf(false)
+            }
             val isPhonePortrait = layoutProfile.isPhonePortrait
             if (presentation.isLyricsStyleVisible) {
                 PlayerLyricsSettingsOverlay(state, mobile = mobilePlayback && !wide, onIntent = onPlayerIntent, backdrop = lyricsSettingsBackdrop)
@@ -1261,6 +1273,20 @@ private fun PlayerOverlay(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
+                                if (canChangeSpeed) {
+                                    val label = uiString(Res.string.player_playback_speed)
+                                    TextButton(
+                                        onClick = { showSpeedPicker = true },
+                                        modifier = Modifier.semantics { contentDescription = label },
+                                    ) {
+                                        Text(
+                                            text = formatPlaybackSpeed(snapshot.playbackSpeed),
+                                            color = Color.White.copy(alpha = 0.92f),
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                    }
+                                }
                                 LyricsStyleButton(onClick = { presentation.openLyricsStyle() })
                                 IconButton(
                                     onClick = { presentation.openShare() },
@@ -1422,6 +1448,7 @@ private fun PlayerOverlay(
                         isPhonePortrait = isPhonePortrait,
                         showEqualizerEntry = showPhoneEqualizerEntry,
                         onOpenEqualizer = onOpenEqualizer,
+                        onOpenPlaybackSpeed = { showSpeedPicker = true },
                         isFavorite = isFavorite,
                         canToggleFavorite = canToggleFavorite,
                         onToggleFavorite = onToggleFavorite,
@@ -1432,6 +1459,17 @@ private fun PlayerOverlay(
                         onOpenLibraryNavigationTarget = onOpenLibraryNavigationTarget,
                     )
                 }
+            }
+            if (showSpeedPicker && canChangeSpeed && presentation.isExpanded) {
+                PlaybackSpeedPicker(
+                    speed = snapshot.playbackSpeed,
+                    wide = wide,
+                    onDismiss = { showSpeedPicker = false },
+                    onSelect = { speed ->
+                        showSpeedPicker = false
+                        onPlayerIntent(PlayerIntent.SetPlaybackSpeed(speed))
+                    },
+                )
             }
             if (isPureMode) {
                 Box(
@@ -1763,6 +1801,7 @@ private fun PlayerBottomControls(
     isPhonePortrait: Boolean,
     showEqualizerEntry: Boolean,
     onOpenEqualizer: () -> Unit,
+    onOpenPlaybackSpeed: () -> Unit,
     isFavorite: Boolean,
     canToggleFavorite: Boolean,
     onToggleFavorite: () -> Unit,
@@ -1991,6 +2030,10 @@ private fun PlayerBottomControls(
                 onOpenOfflineDownload = {
                     isMoreSheetVisible = false
                     isOfflineDownloadSheetVisible = true
+                },
+                onOpenPlaybackSpeed = {
+                    isMoreSheetVisible = false
+                    onOpenPlaybackSpeed()
                 },
                 onOpenSleepTimer = {
                     isMoreSheetVisible = false
@@ -2268,6 +2311,7 @@ private fun CompactPlayerMoreSheet(
     showOfflineDownload: Boolean,
     offlineDownloadStatus: String,
     onOpenOfflineDownload: () -> Unit,
+    onOpenPlaybackSpeed: () -> Unit,
     onOpenSleepTimer: () -> Unit,
     onOpenCast: () -> Unit,
     onOpenLibraryNavigationTarget: (LibraryNavigationTarget) -> Unit,
@@ -2414,6 +2458,16 @@ private fun CompactPlayerMoreSheet(
                         onClick = onOpenAddToPlaylist,
                         verticalPadding = 10.dp,
                     )
+                    if (castState.canChangePlaybackSpeed) {
+                        CompactPlayerMoreSheetRow(
+                            icon = Icons.Rounded.Speed,
+                            title = uiString(Res.string.player_playback_speed),
+                            value = formatPlaybackSpeed(snapshot.playbackSpeed),
+                            enabled = true,
+                            onClick = onOpenPlaybackSpeed,
+                            verticalPadding = 10.dp,
+                        )
+                    }
                     CompactPlayerMoreSheetRow(
                         icon = Icons.Rounded.Timer,
                         title = uiString(Res.string.player_sleep_timer_title),
@@ -2594,13 +2648,80 @@ private fun TrackOfflineDownloadBottomSheet(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun PlaybackSpeedPicker(
+    speed: Float,
+    wide: Boolean,
+    onDismiss: () -> Unit,
+    onSelect: (Float) -> Unit,
+) {
+    val title = uiString(Res.string.player_playback_speed)
+    if (wide) {
+        AlertDialog(
+            onDismissRequest = onDismiss,
+            containerColor = mainShellColors.navContainer,
+            tonalElevation = 0.dp,
+            title = { Text(title, fontWeight = FontWeight.Bold) },
+            text = { PlaybackSpeedOptions(speed, onSelect) },
+            confirmButton = {},
+        )
+    } else {
+        PlayerOptionBottomSheet(onDismiss) { modifier ->
+            Column(modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(18.dp)) {
+                Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                PlaybackSpeedOptions(speed, onSelect)
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlaybackSpeedOptions(speed: Float, onSelect: (Float) -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    FlowRow(
+        modifier = Modifier.fillMaxWidth().selectableGroup(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        PLAYBACK_SPEED_PRESETS.forEach { preset ->
+            val selected = speed == preset
+            Surface(
+                selected = selected,
+                onClick = { onSelect(preset) },
+                shape = RoundedCornerShape(16.dp),
+                color = if (selected) colors.primary else colors.onSurface.copy(alpha = 0.08f),
+                contentColor = if (selected) colors.onPrimary else colors.onSurface,
+            ) {
+                Box(Modifier.widthIn(min = 76.dp).heightIn(min = 50.dp).padding(10.dp), Alignment.Center) {
+                    Text(formatPlaybackSpeed(preset), style = MaterialTheme.typography.titleMedium)
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun SleepTimerBottomSheet(
     sleepTimer: SleepTimerState,
     onDismiss: () -> Unit,
     onStartTimer: (Int) -> Unit,
     onCancelTimer: () -> Unit,
+) {
+    PlayerOptionBottomSheet(onDismiss) { modifier ->
+        SleepTimerPickerContent(
+            sleepTimer = sleepTimer,
+            onStartTimer = onStartTimer,
+            onCancelTimer = onCancelTimer,
+            modifier = modifier,
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun PlayerOptionBottomSheet(
+    onDismiss: () -> Unit,
+    content: @Composable (Modifier) -> Unit,
 ) {
     val shellColors = mainShellColors
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -2625,11 +2746,8 @@ private fun SleepTimerBottomSheet(
         },
     ) {
         CompositionLocalProvider(LocalDensity provides appDensity) {
-            SleepTimerPickerContent(
-                sleepTimer = sleepTimer,
-                onStartTimer = onStartTimer,
-                onCancelTimer = onCancelTimer,
-                modifier = Modifier
+            content(
+                Modifier
                     .fillMaxWidth()
                     .navigationBarsPadding()
                     .imePadding()

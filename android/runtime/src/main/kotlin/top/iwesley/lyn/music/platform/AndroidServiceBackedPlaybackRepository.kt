@@ -120,6 +120,10 @@ internal class AndroidServiceBackedPlaybackRepository(
         repository().setVolume(volume)
     }
 
+    override suspend fun setPlaybackSpeed(speed: Float) {
+        repository().setPlaybackSpeed(speed)
+    }
+
     override suspend fun cycleMode() {
         repository().cycleMode()
     }

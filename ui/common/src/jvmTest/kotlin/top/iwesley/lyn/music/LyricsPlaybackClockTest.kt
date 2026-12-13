@@ -9,6 +9,34 @@ import top.iwesley.lyn.music.domain.EnhancedLyricsSegment
 
 class LyricsPlaybackClockTest {
     @Test
+    fun playbackSpeedScalesOnlyElapsedTimeAndKeepsTheStallLimit() {
+        for (speed in listOf(0.5f, 1f, 1.5f, 2f)) {
+            val clock = LyricsPlaybackClock(86_000L, true, 100L, speed)
+            clock.tick(300L)
+            assertEquals(86_000L + (200 * speed).toLong(), clock.positionMs)
+            clock.tick(1_200L)
+            assertEquals(86_000L + (500 * speed).toLong(), clock.positionMs)
+            assertFalse(clock.canExtrapolate(1_200L))
+        }
+    }
+
+    @Test
+    fun playbackSpeedChangesKeepTheCurrentPositionUntilTheNextReport() {
+        val clock = LyricsPlaybackClock(1_000L, true, 0L)
+        clock.tick(200L)
+        clock.report(1_000L, true, 200L, 2f)
+        assertEquals(1_200L, clock.positionMs)
+        clock.tick(300L)
+        assertEquals(1_400L, clock.positionMs)
+        clock.report(1_400L, true, 300L, 0.5f)
+        clock.tick(500L)
+        assertEquals(1_500L, clock.positionMs)
+        clock.report(1_500L, false, 500L, 1.5f)
+        clock.tick(700L)
+        assertEquals(1_500L, clock.positionMs)
+    }
+
+    @Test
     fun `interpolates reports and caps a stalled report at 500ms`() {
         val clock = LyricsPlaybackClock(1_000L, true, 0L)
         clock.tick(123L)

@@ -4,6 +4,10 @@ import top.iwesley.lyn.music.resources.*
 
 import kotlinx.coroutines.flow.StateFlow
 
+val PLAYBACK_SPEED_PRESETS = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f)
+
+fun formatPlaybackSpeed(speed: Float): String = speed.toString().removeSuffix(".0") + "×"
+
 enum class PlaybackMode {
     ORDER,
     SHUFFLE,
@@ -29,6 +33,7 @@ data class PlaybackSnapshot(
     val currentPlaybackAudioFormat: PlaybackAudioFormat? = null,
     val errorMessage: String? = null,
     val errorText: UiText? = null,
+    val playbackSpeed: Float = 1f,
 ) {
     val currentTrack: Track?
         get() = queue.getOrNull(currentIndex)
@@ -89,6 +94,7 @@ data class PlaybackGatewayState(
     val errorMessage: String? = null,
     val errorRevision: Long = 0L,
     val errorText: UiText? = null,
+    val playbackSpeed: Float = 1f,
 )
 
 fun PlaybackSnapshot.playbackErrorText(): UiText? = errorText
@@ -124,5 +130,6 @@ interface PlaybackGateway {
     suspend fun pause()
     suspend fun seekTo(positionMs: Long)
     suspend fun setVolume(volume: Float)
+    suspend fun setPlaybackSpeed(speed: Float) = Unit
     suspend fun release()
 }

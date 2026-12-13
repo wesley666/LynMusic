@@ -1,6 +1,8 @@
 package top.iwesley.lyn.music.platform
 
 import androidx.media3.common.C
+import androidx.media3.common.PlaybackParameters
+import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.audio.AudioProcessor.AudioFormat
 import androidx.media3.common.audio.AudioProcessor.StreamMetadata
 import androidx.media3.common.audio.BaseAudioProcessor
@@ -27,11 +29,19 @@ internal class AndroidStartupWarmup(private val equalizerEnabled: StateFlow<Bool
 @UnstableApi
 internal class AndroidStartupAudioProcessorChain(
     private val warmupProcessor: AndroidAudioWarmupProcessor,
-) : DefaultAudioSink.DefaultAudioProcessorChain(warmupProcessor) {
-    // The output clock advances during warm-up. Keep the media clock at the song's start
-    // (or resume position) until the first music frame reaches the output.
+) : DefaultAudioSink.DefaultAudioProcessorChain() {
+    // Silence must last 150 ms at the output, regardless of Sonic's playback speed.
+    private val processors = super.getAudioProcessors() + warmupProcessor
+
+    override fun getAudioProcessors(): Array<AudioProcessor> = processors
+
+    override fun applyPlaybackParameters(playbackParameters: PlaybackParameters): PlaybackParameters {
+        warmupProcessor.onPlaybackParametersApplied()
+        return super.applyPlaybackParameters(playbackParameters)
+    }
+
     override fun getMediaDuration(playoutDuration: Long): Long =
-        (super.getMediaDuration(playoutDuration) - warmupProcessor.warmupDurationUs).coerceAtLeast(0L)
+        super.getMediaDuration((playoutDuration - warmupProcessor.warmupDurationUs).coerceAtLeast(0L))
 }
 
 @UnstableApi
@@ -39,6 +49,8 @@ internal class AndroidAudioWarmupProcessor(
     private val shouldWarmUp: () -> Boolean,
 ) : BaseAudioProcessor() {
     private var enabled = false
+    private var warmupQueued = false
+    private var parametersApplied = false
     var warmupDurationUs = 0L
         private set
 
@@ -52,20 +64,30 @@ internal class AndroidAudioWarmupProcessor(
 
     override fun isActive(): Boolean = enabled && super.isActive()
 
+    fun onPlaybackParametersApplied() {
+        parametersApplied = true
+    }
+
     override fun onFlush(streamMetadata: StreamMetadata) {
-        // A seek before playout may discard the prebuffered silence.
-        enabled = shouldWarmUp()
+        // A speed change drains into the same AudioTrack before flushing the processors.
+        // A seek flushes the sink first, discarding any prebuffered silence.
+        warmupQueued = parametersApplied && warmupQueued
+        parametersApplied = false
+        enabled = !warmupQueued && shouldWarmUp()
         warmupDurationUs = 0L
     }
 
     override fun onReset() {
+        enabled = false
+        warmupQueued = false
+        parametersApplied = false
         warmupDurationUs = 0L
     }
 
     override fun queueInput(inputBuffer: ByteBuffer) {
         if (!inputBuffer.hasRemaining()) return
         val format = inputAudioFormat
-        val warmupFrames = if (warmupDurationUs == 0L && isActive()) {
+        val warmupFrames = if (!warmupQueued && isActive()) {
             Util.durationUsToSampleCount(STARTUP_WARMUP_DURATION_US, format.sampleRate)
         } else {
             0L
@@ -75,6 +97,7 @@ internal class AndroidAudioWarmupProcessor(
         if (warmupBytes > 0) {
             // Warm up the same AudioTrack and EQ before passing through the original PCM.
             output.put(ByteArray(warmupBytes))
+            warmupQueued = true
             warmupDurationUs = Util.sampleCountToDurationUs(warmupFrames, format.sampleRate)
         }
         output.put(inputBuffer)

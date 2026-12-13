@@ -6,6 +6,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -18,12 +19,33 @@ import kotlin.test.assertTrue
 import top.iwesley.lyn.music.ANDROID_AUTOMOTIVE_PLATFORM_NAME
 import top.iwesley.lyn.music.core.model.*
 import top.iwesley.lyn.music.feature.player.PlayerIntent
+import top.iwesley.lyn.music.cast.CastSessionStatus
 import top.iwesley.lyn.music.feature.player.PlayerTaskSession
 import top.iwesley.lyn.music.feature.player.PlayerState
 import top.iwesley.lyn.music.resources.ProvideUiResourceLanguage
 import top.iwesley.lyn.music.ui.LynMusicTheme
 
 class AutomotivePlayerCompositionTest {
+    @Test
+    fun playbackSpeedSelectsOnePresetAndDisappearsWhileCasting() = onUiThread {
+        for ((width, height) in listOf(480 to 900, 1280 to 720)) {
+            Fixture(width, height).use { ui ->
+                ui.click("More actions")
+                assertTrue(ui.hasLabel("1×"))
+                ui.selectSpeedAction("Playback speed")
+                assertTrue(ui.speedSelected("1×"))
+                assertFalse(ui.speedSelected("1.25×"))
+                ui.selectSpeedAction("1.25×")
+                assertEquals(PlayerIntent.SetPlaybackSpeed(1.25f), ui.intents.last())
+                assertFalse(ui.hasLabel("0.5×"))
+                ui.click("More actions")
+                assertTrue(ui.hasLabel("1.25×"))
+                ui.beginCasting()
+                assertFalse(ui.hasLabel("Playback speed"))
+            }
+        }
+    }
+
     @Test
     fun `collapse button cancels pending share in every supported layout`() = onUiThread {
         for ((width, height) in listOf(480 to 900, 1280 to 720)) {
@@ -94,6 +116,7 @@ class AutomotivePlayerCompositionTest {
             intents += intent
             presentation.onPlaybackIntent(intent)
             when (intent) {
+                is PlayerIntent.SetPlaybackSpeed -> state = state.copy(snapshot = state.snapshot.copy(playbackSpeed = intent.speed))
                 PlayerIntent.BeginLyricsShare -> state = state.copy(
                     lyricsShareSession = PlayerTaskSession(1, "song"), isLyricsShareInitializing = true,
                 )
@@ -157,6 +180,20 @@ class AutomotivePlayerCompositionTest {
                 config.getOrNull(SemanticsProperties.Text)?.any { it.text == label } == true
 
         fun hasLabel(label: String): Boolean = nodes().any { it.matches(label) }
+
+        fun beginCasting() {
+            state = state.copy(castState = state.castState.copy(status = CastSessionStatus.Connecting))
+            render()
+        }
+
+        fun speedSelected(label: String): Boolean =
+            nodes().last { it.matches(label) }.config[SemanticsProperties.Selected]
+
+        fun selectSpeedAction(label: String) {
+            val action = nodes().last { it.matches(label) }.config[SemanticsActions.OnClick].action
+            assertTrue(action?.invoke() == true)
+            render()
+        }
 
         fun click(label: String) {
             val node = nodes().lastOrNull { it.matches(label) } ?: error("Missing automotive control: $label")

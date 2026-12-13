@@ -21,6 +21,7 @@ data class PlayerLyricsUiState(
     val isLyricsLoading: Boolean = false,
     val hasLyricsLookupCompleted: Boolean = false,
     val playbackSource: LyricsPlaybackSource = LyricsPlaybackSource(),
+    val playbackSpeed: Float = 1f,
 )
 
 /** Retained in callbacks so a late click cannot calibrate a different song/version. */

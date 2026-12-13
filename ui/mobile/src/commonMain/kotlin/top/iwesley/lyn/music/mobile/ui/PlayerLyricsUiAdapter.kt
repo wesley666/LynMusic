@@ -19,6 +19,7 @@ internal fun PlayerState.toLyricsUiState(track: Track): PlayerLyricsUiState {
         positionMs = snapshot.positionMs,
         durationMs = snapshot.durationMs,
         isPlaying = snapshot.isPlaying,
+        playbackSpeed = snapshot.playbackSpeed,
         highlightedLineIndex = highlightedLineIndex,
         isLyricsLoading = isLyricsLoading,
         hasLyricsLookupCompleted = hasLyricsLookupCompleted,

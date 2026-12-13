@@ -25,6 +25,7 @@
     <string name="cast_search_again_action">重新搜索</string>
     <string name="cast_searching_devices_status">正在搜索设备</string>
     <string name="player_sleep_timer_stop_time">选择关闭时间</string>
+    <string name="player_playback_speed">播放速度</string>
     <string name="player_sleep_timer_title">定时关闭</string>
     <string name="player_sound_settings_title">音效调节</string>
     <string name="common_start">开始</string>

@@ -1,6 +1,8 @@
 package top.iwesley.lyn.music.data.repository
 
 import top.iwesley.lyn.music.core.model.AppLanguageRuntime
+import top.iwesley.lyn.music.core.model.PLAYBACK_SPEED_PRESETS
+import top.iwesley.lyn.music.core.model.formatPlaybackSpeed
 
 import top.iwesley.lyn.music.resources.*
 
@@ -66,6 +68,55 @@ import top.iwesley.lyn.music.data.db.buildLynMusicDatabase
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class PlaybackRepositoriesTest {
+    @Test
+    fun playbackSpeedPresetsFollowThePlayerAcrossQueueChanges() = runTest {
+        val database = createTestDatabase()
+        val gateway = FakePlaybackGateway()
+        val preferences = FakePlaybackPreferencesStore()
+        val scope = CoroutineScope(StandardTestDispatcher(testScheduler) + SupervisorJob())
+        val repository = DefaultPlaybackRepository(database, gateway, preferences, scope, hydrateImmediately = false)
+        try {
+            assertEquals(listOf("0.5×", "0.75×", "1×", "1.25×", "1.5×", "1.75×", "2×"),
+                PLAYBACK_SPEED_PRESETS.map(::formatPlaybackSpeed))
+            repository.playTracks(sampleTracks(), 0)
+            advanceUntilIdle()
+            assertEquals(1f, repository.snapshot.value.playbackSpeed)
+            for (speed in PLAYBACK_SPEED_PRESETS) {
+                repository.setPlaybackSpeed(speed)
+                advanceUntilIdle()
+                assertEquals(speed, repository.snapshot.value.playbackSpeed)
+            }
+            repository.setPlaybackSpeed(1.1f)
+            repository.setPlaybackSpeed(Float.NaN)
+            assertEquals(2f, gateway.state.value.playbackSpeed)
+            assertEquals(1, gateway.loadCalls.size)
+            repository.pause()
+            repository.setPlaybackSpeed(1.5f)
+            advanceUntilIdle()
+            assertEquals(false, repository.snapshot.value.isPlaying)
+            repository.seekTo(5_000L)
+            repository.togglePlayPause()
+            repository.skipNext()
+            advanceUntilIdle()
+            gateway.emitCompletion()
+            advanceUntilIdle()
+            assertEquals(2, repository.snapshot.value.currentIndex)
+            assertEquals(1.5f, repository.snapshot.value.playbackSpeed)
+            repository.playTracks(listOf(sampleNavidromeTrack()), 0)
+            assertEquals(1.5f, repository.snapshot.value.playbackSpeed)
+            advanceUntilIdle()
+            gateway.updateState { it.copy(playbackSpeed = 1f) }
+            advanceUntilIdle()
+            assertEquals(1f, repository.snapshot.value.playbackSpeed)
+            assertTrue(preferences.persistedVolumes.isEmpty())
+        } finally {
+            repository.close()
+            scope.cancel()
+            advanceUntilIdle()
+            database.close()
+        }
+    }
+
     @Test
     fun `accepted server seek position is kept in paused snapshot and persisted cursor`() = runTest {
         val database = createTestDatabase()
@@ -3465,6 +3516,10 @@ private class FakePlaybackGateway(
         eventLog += "setVolume"
         volumeCalls += volume
         mutableState.value = mutableState.value.copy(volume = volume)
+    }
+
+    override suspend fun setPlaybackSpeed(speed: Float) {
+        mutableState.value = mutableState.value.copy(playbackSpeed = speed)
     }
 
     override suspend fun release() {

@@ -86,6 +86,9 @@ private val PLAYBACK_UNSEEKABLE_MESSAGE: UiText get() = uiText(Res.string.player
 
 val SLEEP_TIMER_PRESET_MINUTES = listOf(10, 15, 20, 30, 45, 60)
 
+val CastSessionState.canChangePlaybackSpeed: Boolean
+    get() = !isConnecting && !isCasting
+
 data class SleepTimerState(
     val durationMinutes: Int? = null,
     val remainingMs: Long = 0L,
@@ -199,6 +202,7 @@ data class PlayerState(
                         snapshot.isPlaying
                     },
                 positionMs = remotePositionMs,
+                playbackSpeed = 1f,
                 durationMs = remoteDurationMs,
                 canSeek = playback?.canSeek ?: snapshot.canSeek,
                 metadataTitle = if (effectiveIndex == snapshot.currentIndex) snapshot.metadataTitle else null,
@@ -228,6 +232,7 @@ sealed interface PlayerIntent {
     data object SkipPrevious : PlayerIntent
     data class SeekTo(val positionMs: Long) : PlayerIntent
     data class SetVolume(val value: Float) : PlayerIntent
+    data class SetPlaybackSpeed(val speed: Float) : PlayerIntent
     data object CycleMode : PlayerIntent
     data class StartSleepTimer(val minutes: Int) : PlayerIntent
     data object CancelSleepTimer : PlayerIntent
@@ -521,6 +526,9 @@ class PlayerStore(
             PlayerIntent.SkipPrevious -> skipPrevious()
             is PlayerIntent.SeekTo -> seekTo(intent.positionMs)
             is PlayerIntent.SetVolume -> playbackRepository.setVolume(intent.value)
+            is PlayerIntent.SetPlaybackSpeed -> if (castGateway.state.value.canChangePlaybackSpeed) {
+                playbackRepository.setPlaybackSpeed(intent.speed)
+            }
             PlayerIntent.CycleMode -> playbackRepository.cycleMode()
             is PlayerIntent.StartSleepTimer -> startSleepTimer(intent.minutes)
             PlayerIntent.CancelSleepTimer -> cancelSleepTimer()

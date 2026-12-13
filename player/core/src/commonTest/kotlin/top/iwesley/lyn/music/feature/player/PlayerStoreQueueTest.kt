@@ -59,6 +59,36 @@ import top.iwesley.lyn.music.data.repository.ResolvedLyricsResult
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class PlayerStoreQueueTest : UiResourceTest() {
+    @Test
+    fun playbackSpeedIsLocalAndCannotChangeDuringCasting() = runTest {
+        val scope = CoroutineScope(StandardTestDispatcher(testScheduler) + SupervisorJob())
+        val repository = FakeQueuePlaybackRepository(sampleSnapshot())
+        val cast = FakePlayerCastGateway()
+        val store = PlayerStore(repository, NoopQueueLyricsRepository(), scope, castGateway = cast,
+            castMediaUrlResolver = FakeCastMediaUrlResolver())
+        try {
+            advanceUntilIdle()
+            store.dispatch(PlayerIntent.SetPlaybackSpeed(1.5f))
+            advanceUntilIdle()
+            assertLocalizedEquals(1.5f, store.state.value.effectiveSnapshot.playbackSpeed)
+            for (status in listOf(CastSessionStatus.Connecting, CastSessionStatus.Casting)) {
+                cast.updateStatus(status)
+                advanceUntilIdle()
+                assertFalse(store.state.value.castState.canChangePlaybackSpeed)
+                store.dispatch(PlayerIntent.SetPlaybackSpeed(2f))
+                advanceUntilIdle()
+                assertLocalizedEquals(1.5f, repository.snapshot.value.playbackSpeed)
+            }
+            assertLocalizedEquals(1f, store.state.value.effectiveSnapshot.playbackSpeed)
+            cast.stopCast()
+            advanceUntilIdle()
+            assertTrue(store.state.value.castState.canChangePlaybackSpeed)
+            assertLocalizedEquals(1.5f, store.state.value.effectiveSnapshot.playbackSpeed)
+        } finally {
+            scope.cancel()
+        }
+    }
+
 
     @Test
     fun `leaving a host does not cancel service owned playback restoration`() = runTest {
@@ -1548,6 +1578,10 @@ private class FakePlayerCastGateway : CastGateway {
     fun updatePlayback(playback: CastPlaybackState) {
         mutableState.value = mutableState.value.copy(playback = playback)
     }
+
+    fun updateStatus(status: CastSessionStatus) {
+        mutableState.value = mutableState.value.copy(status = status, selectedDeviceId = "device-1")
+    }
 }
 
 private class FakeCastMediaUrlResolver(
@@ -1745,6 +1779,10 @@ private class FakeQueuePlaybackRepository(
     }
 
     override suspend fun setVolume(volume: Float) = Unit
+
+    override suspend fun setPlaybackSpeed(speed: Float) {
+        mutableSnapshot.value = mutableSnapshot.value.copy(playbackSpeed = speed)
+    }
 
     override suspend fun cycleMode() = Unit
 

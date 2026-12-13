@@ -51,6 +51,7 @@ import top.iwesley.lyn.music.core.model.LyricsShareFontPreferencesStore
 import top.iwesley.lyn.music.core.model.MenuBarLyricsControlsPlatformService
 import top.iwesley.lyn.music.core.model.NoopDiagnosticLogger
 import top.iwesley.lyn.music.core.model.NoopPlaybackStatsReporter
+import top.iwesley.lyn.music.core.model.PLAYBACK_SPEED_PRESETS
 import top.iwesley.lyn.music.core.model.PlaybackGateway
 import top.iwesley.lyn.music.core.model.PlaybackGatewayState
 import top.iwesley.lyn.music.core.model.PlaybackLoadToken
@@ -91,6 +92,7 @@ interface PlaybackRepository {
     suspend fun skipPrevious()
     suspend fun seekTo(positionMs: Long)
     suspend fun setVolume(volume: Float)
+    suspend fun setPlaybackSpeed(speed: Float) = Unit
     suspend fun cycleMode()
     suspend fun overrideCurrentTrackArtwork(artworkLocator: String?, expectedTrackId: String? = null)
     suspend fun close()
@@ -265,6 +267,7 @@ class DefaultPlaybackRepository(
                         ),
                         canSeek = gatewayState.canSeek,
                         volume = gatewayState.volume,
+                        playbackSpeed = gatewayState.playbackSpeed,
                         metadataTitle = gatewayState.metadataTitle,
                         metadataArtistName = gatewayState.metadataArtistName,
                         metadataAlbumTitle = gatewayState.metadataAlbumTitle,
@@ -513,6 +516,13 @@ class DefaultPlaybackRepository(
         }
     }
 
+    override suspend fun setPlaybackSpeed(speed: Float) {
+        if (speed !in PLAYBACK_SPEED_PRESETS) return
+        playbackCommandMutex.withLock {
+            gateway.setPlaybackSpeed(speed)
+        }
+    }
+
     override suspend fun cycleMode() {
         playbackCommandMutex.withLock {
             val snapshot = mutableSnapshot.value
@@ -726,6 +736,7 @@ class DefaultPlaybackRepository(
                     durationMs = tracks[index].durationMs,
                     canSeek = false,
                     volume = mutableSnapshot.value.volume,
+                    playbackSpeed = mutableSnapshot.value.playbackSpeed,
                     metadataTitle = null,
                     metadataArtistName = null,
                     metadataAlbumTitle = null,
@@ -1113,6 +1124,7 @@ class DefaultPlaybackRepository(
             durationMs = target.durationMs,
             canSeek = false,
             volume = currentSnapshot.volume,
+            playbackSpeed = currentSnapshot.playbackSpeed,
             metadataTitle = null,
             metadataArtistName = null,
             metadataAlbumTitle = null,

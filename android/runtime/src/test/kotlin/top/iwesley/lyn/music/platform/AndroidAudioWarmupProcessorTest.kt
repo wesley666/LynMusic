@@ -2,6 +2,7 @@ package top.iwesley.lyn.music.platform
 
 import android.app.Application
 import androidx.media3.common.C
+import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.audio.AudioProcessingPipeline
 import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.audio.AudioProcessor.AudioFormat
@@ -66,6 +67,52 @@ class AndroidAudioWarmupProcessorTest {
             assertEquals(original, output)
             startup.onAudioPositionAdvancing()
         }
+    }
+
+    @Test
+    fun warmupFollowsSpeedProcessingAndUsesOutputTime() {
+        for (rate in listOf(44_100, 48_000)) {
+            for (speed in listOf(0.5f, 1f, 1.25f, 2f)) {
+                val chain = AndroidStartupAudioProcessorChain(AndroidAudioWarmupProcessor { startup.pending })
+                val pipeline = AudioProcessingPipeline(ImmutableList.copyOf(chain.audioProcessors))
+                pipeline.configure(AudioFormat(rate, 1, C.ENCODING_PCM_16BIT))
+                chain.applyPlaybackParameters(PlaybackParameters(speed))
+                pipeline.flush(StreamMetadata.DEFAULT)
+                val output = pipeline.process(monoBuffer(rate / 2))
+                repeat(rate * 150 / 1000) { assertEquals(0, output.short.toInt()) }
+                assertEquals(30_000, output.short.toInt())
+                assertEquals(0L, chain.getMediaDuration(150_000L))
+                // Sonic estimates the conversion from frames actually processed.
+                val elapsed = chain.getMediaDuration(250_000L)
+                assertTrue(kotlin.math.abs(elapsed - 100_000 * speed) < 2_000, "rate=$rate speed=$speed elapsed=$elapsed")
+            }
+        }
+    }
+
+    @Test
+    fun changingSpeedWhilePrebufferedDoesNotQueueAnotherWarmup() {
+        val chain = AndroidStartupAudioProcessorChain(AndroidAudioWarmupProcessor { startup.pending })
+        val pipeline = AudioProcessingPipeline(ImmutableList.copyOf(chain.audioProcessors))
+        pipeline.configure(mono)
+        chain.applyPlaybackParameters(PlaybackParameters.DEFAULT)
+        pipeline.flush(StreamMetadata.DEFAULT)
+        assertEquals(0, pipeline.process(monoBuffer(12_000)).short.toInt())
+        for (speed in listOf(2f, 0.5f)) {
+            pipeline.queueEndOfStream()
+            while (!pipeline.isEnded) {
+                val tail = pipeline.getOutput()
+                tail.position(tail.limit())
+            }
+            chain.applyPlaybackParameters(PlaybackParameters(speed))
+            pipeline.flush(StreamMetadata.DEFAULT)
+            assertEquals(30_000, pipeline.process(monoBuffer(12_000)).short.toInt())
+            assertTrue(chain.getMediaDuration(100_000L) > 0L)
+        }
+        // Discarding the AudioTrack before playback still requires fresh silence.
+        pipeline.flush(StreamMetadata.DEFAULT)
+        chain.applyPlaybackParameters(PlaybackParameters.DEFAULT)
+        pipeline.flush(StreamMetadata.DEFAULT)
+        assertEquals(0, pipeline.process(monoBuffer(12_000)).short.toInt())
     }
 
     @Test

@@ -17,6 +17,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
+import kotlin.test.assertNotSame
 import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
@@ -35,6 +36,8 @@ import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
 import org.robolectric.annotation.LooperMode
 import org.robolectric.util.ReflectionHelpers
+import top.iwesley.lyn.music.core.model.PlaybackLoadToken
+import top.iwesley.lyn.music.core.model.Track
 import top.iwesley.lyn.music.data.db.LynMusicDatabase
 import top.iwesley.lyn.music.data.db.PlaybackQueueSnapshotEntity
 
@@ -163,6 +166,36 @@ class AndroidRuntimeDatabaseLifecycleTest {
             assertQueueCanBeSaved(recreated.sharedGraph.database, positionMs = 7_000L)
         } finally {
             recreated.disposeAfterComponentBuildFailure().getOrThrow()
+        }
+    }
+
+    @Test
+    fun playbackSpeedSurvivesDecoderChangeButNotServiceRestart() {
+        val preferences = AndroidAppPreferencesStore(context)
+        withServices { playback, _ ->
+            val runtime = assertNotNull(ReflectionHelpers.getField<Any?>(playback, "runtime"))
+            val gateway = ReflectionHelpers.getField<AndroidPlaybackGateway>(runtime, "gateway")
+            val repository = assertNotNull(AndroidPlaybackRuntimeRegistry.repository.value)
+            val original = gateway.currentPlayer
+            runBlocking {
+                repository.setPlaybackSpeed(1.75f)
+                assertEquals(1.75f, original.playbackParameters.speed)
+                assertEquals(1.75f, repository.snapshot.value.playbackSpeed)
+                preferences.setUseAndroidExtensionDecoder(!preferences.useAndroidExtensionDecoder.value)
+                // Stop the request as soon as the renderer changes, before opening a media source.
+                gateway.load(
+                    track = Track("song", "local", "Song", mediaLocator = "", relativePath = ""),
+                    playWhenReady = false,
+                    loadToken = PlaybackLoadToken { gateway.currentPlayer === original },
+                )
+            }
+            assertNotSame(original, gateway.currentPlayer)
+            assertEquals(1.75f, gateway.currentPlayer.playbackParameters.speed)
+            assertEquals(1f, gateway.currentPlayer.playbackParameters.pitch)
+        }
+        withServices { _, _ ->
+            val repository = assertNotNull(AndroidPlaybackRuntimeRegistry.repository.value)
+            assertEquals(1f, repository.snapshot.value.playbackSpeed)
         }
     }
 

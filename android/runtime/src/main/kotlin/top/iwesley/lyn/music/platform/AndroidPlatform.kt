@@ -249,6 +249,7 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
+import kotlin.math.roundToLong
 
 data class AndroidRuntimeGraph(
     val sharedGraph: SharedGraph,
@@ -2533,11 +2534,7 @@ internal class AndroidPlaybackGateway(
         override fun run() {
             if (released) return
             publishPlayerState()
-            if (shouldKeepTickerRunning()) {
-                playerHandler.postDelayed(this, 500L)
-            } else {
-                progressTickerRunning = false
-            }
+            scheduleNextProgressTick()
         }
     }
 
@@ -2639,6 +2636,10 @@ internal class AndroidPlaybackGateway(
         override fun onEvents(player: Player, events: Player.Events) {
             navidromeSession?.reconcile()
             publishPlayerState()
+            if (progressTickerRunning && events.contains(Player.EVENT_PLAYBACK_PARAMETERS_CHANGED)) {
+                playerHandler.removeCallbacks(progressTicker)
+                scheduleNextProgressTick()
+            }
         }
     }
 
@@ -3058,6 +3059,7 @@ internal class AndroidPlaybackGateway(
             val previousHandler = playerHandler
             val previousPlayer = player
             val volume = previousPlayer.volume
+            val playbackSpeed = previousPlayer.playbackParameters.speed
             navidromeCapabilityJob?.cancel()
             navidromeSession?.close()
             navidromeSession = null
@@ -3071,6 +3073,7 @@ internal class AndroidPlaybackGateway(
             activeAndroidExtensionDecoderEnabled = nextAndroidExtensionDecoderEnabled
             player = createPlayer(nextAndroidExtensionDecoderEnabled).also { nextPlayer ->
                 nextPlayer.volume = volume
+                nextPlayer.setPlaybackSpeed(playbackSpeed)
                 nextPlayer.addListener(playerListener)
                 nextPlayer.addAnalyticsListener(analyticsListener)
             }
@@ -3119,6 +3122,15 @@ internal class AndroidPlaybackGateway(
         onPlayerThread {
             player.volume = normalized
             publishPlayerState()
+        }
+    }
+
+    override suspend fun setPlaybackSpeed(speed: Float) {
+        onPlayerThread {
+            if (player.isCommandAvailable(Player.COMMAND_SET_SPEED_AND_PITCH)) {
+                player.setPlaybackSpeed(speed)
+                publishPlayerState()
+            }
         }
     }
 
@@ -3291,6 +3303,7 @@ internal class AndroidPlaybackGateway(
                 durationMs = if (duration > 0) duration else it.durationMs,
                 canSeek = navidrome?.canSeek ?: player.isCurrentMediaItemSeekable,
                 volume = player.volume,
+                playbackSpeed = player.playbackParameters.speed,
             )
         }
     }
@@ -3299,6 +3312,16 @@ internal class AndroidPlaybackGateway(
         if (progressTickerRunning || released) return
         progressTickerRunning = true
         playerHandler.post(progressTicker)
+    }
+
+    private fun scheduleNextProgressTick() {
+        if (released || !shouldKeepTickerRunning()) {
+            progressTickerRunning = false
+            return
+        }
+        // Keep lyric line updates roughly 500 ms apart in song time at faster speeds.
+        val speed = player.playbackParameters.speed.coerceAtLeast(1f)
+        playerHandler.postDelayed(progressTicker, (500f / speed).roundToLong())
     }
 
     private fun shouldKeepTickerRunning(): Boolean {
