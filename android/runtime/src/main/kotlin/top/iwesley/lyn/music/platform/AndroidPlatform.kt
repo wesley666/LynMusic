@@ -53,6 +53,8 @@ import androidx.media3.exoplayer.DecoderReuseEvaluation
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.okhttp.OkHttp
@@ -2459,6 +2461,7 @@ internal class AndroidPlaybackGateway(
     private val fnMusicHttpClient: LyricsHttpClient? = null,
     private val navidromeHttpClient: LyricsHttpClient? = null,
 ) : PlaybackGateway {
+    private val startupWarmup = AndroidStartupWarmup(equalizerPreferencesStore.equalizerEnabled)
     private var activeAndroidExtensionDecoderEnabled =
         playbackDecoderPreferencesStore.useAndroidExtensionDecoder.value
     private var player = createPlayer(activeAndroidExtensionDecoderEnabled)
@@ -2640,6 +2643,10 @@ internal class AndroidPlaybackGateway(
     }
 
     private val analyticsListener = object : AnalyticsListener {
+        override fun onAudioPositionAdvancing(eventTime: AnalyticsListener.EventTime, playoutStartSystemTimeMs: Long) {
+            startupWarmup.onAudioPositionAdvancing()
+        }
+
         override fun onAudioDecoderInitialized(
             eventTime: AnalyticsListener.EventTime,
             decoderName: String,
@@ -2895,6 +2902,7 @@ internal class AndroidPlaybackGateway(
                     }
                     return@onPlayerThread
                 }
+                if (startupWarmup.pending) equalizerController.ensureSessionBeforePlayback()
                 player.playWhenReady = playWhenReady
                 logger.info(PLAYBACK_LOG_TAG) {
                     "load-player-set-play-when-ready request=${loadToken.requestId} track=${track.id} ${playerDebugSummary()}"
@@ -3311,36 +3319,24 @@ internal class AndroidPlaybackGateway(
                 DefaultHttpDataSource.Factory().setAllowCrossProtocolRedirects(true),
             ),
         )
-        return if (useAndroidExtensionDecoder) {
-            ExoPlayer.Builder(
-                context,
-                DefaultRenderersFactory(context).setExtensionRendererMode(
-                    DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER,
-                ),
-            ).setMediaSourceFactory(mediaSourceFactory).build()
-            //如果引入LibflacAudioRenderer需要使用下面的方式，因为它会在 extractor 阶段就用 libFLAC 解码，输出的 sampleMimeType 直接是 audio/raw。
-            //webdav 和 samba 也要改 ，这里对他们不生效，他们自定义了 media source
-//            val mediaSourceFactory = DefaultMediaSourceFactory(
-//                context,
-//                FfmpegFlacExtractorsFactory(),
-//            )
-//            ExoPlayer.Builder(
-//                context,
-//                LynAudioRenderersFactory(
-//                    context = context,
-//                    preferFfmpeg = true,
-//                ),
-//                mediaSourceFactory,
-//            ).build()
-        } else {
-            //ExoPlayer.Builder(context).build()
-            ExoPlayer.Builder(
-                context,
-                DefaultRenderersFactory(context).setExtensionRendererMode(
-                    DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON,
-                ),
-            ).setMediaSourceFactory(mediaSourceFactory).build()
+        val renderersFactory = object : DefaultRenderersFactory(context) {
+            override fun buildAudioSink(
+                context: Context,
+                enableFloatOutput: Boolean,
+                enableAudioOutputPlaybackParams: Boolean,
+            ): AudioSink = DefaultAudioSink.Builder(context)
+                .setEnableFloatOutput(enableFloatOutput)
+                .setEnableAudioOutputPlaybackParameters(enableAudioOutputPlaybackParams)
+                .setAudioProcessorChain(
+                    AndroidStartupAudioProcessorChain(AndroidAudioWarmupProcessor { startupWarmup.pending }),
+                )
+                .build()
         }
+        renderersFactory.setExtensionRendererMode(
+            if (useAndroidExtensionDecoder) DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER
+            else DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON,
+        )
+        return ExoPlayer.Builder(context, renderersFactory).setMediaSourceFactory(mediaSourceFactory).build()
     }
 }
 

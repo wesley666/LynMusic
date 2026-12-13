@@ -211,6 +211,15 @@ internal class AndroidEqualizerController(
         }
     }
 
+    @OptIn(UnstableApi::class)
+    fun ensureSessionBeforePlayback() {
+        runOnControllerThread {
+            val id = player?.audioSessionId ?: return@runOnControllerThread
+            // If Media3 is still allocating the session, the listener will bind it later.
+            if (id != C.AUDIO_SESSION_ID_UNSET && id != 0) bindAudioSession(id)
+        }
+    }
+
     fun release() {
         runOnControllerThread {
             if (released) return@runOnControllerThread
