@@ -7,6 +7,8 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -229,7 +231,7 @@ private fun LynArtworkAsyncImage(
 ) {
     val context = LocalPlatformContext.current
     val fallbackPainter = painterResource(Res.drawable.default_cover)
-    var lastSuccessPainter by remember { mutableStateOf<Painter?>(null) }
+    var lastSuccessPainter by rememberLastSuccessPainter(data, targetPending)
     if (data == null) {
         val displayPainter = lastSuccessPainter
             .takeIf { retainPreviousWhileLoading && targetPending }
@@ -284,6 +286,15 @@ private fun LynArtworkAsyncImage(
             colorFilter = colorFilter,
         )
     }
+}
+
+@Composable
+internal fun rememberLastSuccessPainter(data: Any?, targetPending: Boolean): MutableState<Painter?> {
+    val painter = remember { mutableStateOf<Painter?>(null) }
+    if (data == null && !targetPending && painter.value != null) {
+        SideEffect { painter.value = null }
+    }
+    return painter
 }
 
 internal fun resolveDisplayedArtworkPainter(

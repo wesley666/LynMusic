@@ -40,15 +40,34 @@ class MediaStoreSourceTest {
     }
 
     @Test
-    fun mediaStoreArtworkIsPerSongAndVersionWhileOtherSourcesStillShareAlbumArt() {
+    fun mediaStoreSharesArtworkOnlyWithinTheSameSourceAndAlbum() {
         val track = Track("a", MEDIA_STORE_SOURCE_ID, "A", mediaLocator = "content://media/1",
             relativePath = "primary/a.mp3", albumId = "same", artworkLocator = "content://media/1")
+        val other = track.copy(id = "b", artworkLocator = "content://media/2", modifiedAt = 1, sizeBytes = 2)
         val key = trackArtworkCacheKey(track)
+        assertEquals("album:$MEDIA_STORE_SOURCE_ID:same", key)
+        assertEquals(key, trackArtworkCacheKey(other))
+        assertNotEquals(key, trackArtworkCacheKey(other.copy(albumId = "different")))
+        assertNotEquals(key, trackArtworkCacheKey(other.copy(sourceId = "local")))
+    }
+
+    @Test
+    fun mediaStoreUsesArtistAndAlbumTitleWhenAlbumIdIsMissing() {
+        val track = Track("a", MEDIA_STORE_SOURCE_ID, "A", mediaLocator = "content://media/1",
+            relativePath = "primary/a.mp3", artistName = "Artist", albumTitle = "Album")
+        assertEquals("album:$MEDIA_STORE_SOURCE_ID:artist:album", trackArtworkCacheKey(track))
+        assertNotEquals(trackArtworkCacheKey(track), trackArtworkCacheKey(track.copy(artistName = "Other")))
+    }
+
+    @Test
+    fun mediaStoreArtworkWithoutAlbumIsPerSongAndVersion() {
+        val track = Track("a", MEDIA_STORE_SOURCE_ID, "A", mediaLocator = "content://media/1",
+            relativePath = "primary/a.mp3", artworkLocator = "content://media/1")
+        val key = trackArtworkCacheKey(track)
+        assertEquals("mediastore-art:1:a:content://media/1:0:0", key)
         assertNotEquals(key, trackArtworkCacheKey(track.copy(id = "b")))
         assertNotEquals(key, trackArtworkCacheKey(track.copy(modifiedAt = 1)))
         assertNotEquals(key, trackArtworkCacheKey(track.copy(sizeBytes = 2)))
         assertNotEquals(key, trackArtworkCacheKey(track.copy(artworkLocator = "content://media/2")))
-        val local = track.copy(sourceId = "local")
-        assertEquals(trackArtworkCacheKey(local), trackArtworkCacheKey(local.copy(id = "b", artworkLocator = "other")))
     }
 }
