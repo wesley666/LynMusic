@@ -6,7 +6,7 @@ import android.content.ContentValues
 import android.content.Intent
 import android.database.MatrixCursor
 import android.net.Uri
-import android.os.Environment
+import android.os.Build
 import android.os.Process
 import android.os.storage.StorageManager
 import android.os.storage.StorageVolume
@@ -28,6 +28,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.LooperMode
 import org.robolectric.shadows.StorageVolumeBuilder
+import top.iwesley.lyn.music.core.model.ConsoleDiagnosticLogger
 import top.iwesley.lyn.music.core.model.ImportScanFailure
 import top.iwesley.lyn.music.core.model.UiTextException
 
@@ -37,15 +38,41 @@ class AndroidFileAccessTest {
     private val vendor = File("/mnt/usb1")
 
     @Test
-    fun `unknown states and missing UUIDs are allowed but explicitly detached paths cannot be scanned`() {
-        for (state in listOf(null, "", Environment.MEDIA_UNKNOWN, Environment.MEDIA_MOUNTED, Environment.MEDIA_MOUNTED_READ_ONLY)) {
-            assertTrue(AndroidVolume(vendor, null, state).available)
+    fun `identified volumes are listed by UUID without probing or resolving the reported path`() {
+        val reported = object : File("/vendor/usb") {
+            override fun exists(): Boolean = throw AssertionError("Unexpected exists")
+            override fun canRead(): Boolean = throw AssertionError("Unexpected canRead")
+            override fun isDirectory(): Boolean = throw AssertionError("Unexpected isDirectory")
+            override fun list(): Array<String> = throw AssertionError("Unexpected list")
+            override fun getCanonicalFile(): File = throw AssertionError("Unexpected canonical path")
         }
-        for (state in listOf(Environment.MEDIA_UNMOUNTED, Environment.MEDIA_REMOVED, Environment.MEDIA_EJECTING)) {
-            val volumes = listOf(AndroidVolume(vendor, uuid, state))
-            assertTrue(isDetachedStoragePath(File(vendor, "Music"), volumes))
-            assertTrue(isDetachedStoragePath(File("/storage/" + uuid), volumes))
-            assertFalse(isDetachedStoragePath(File("/mnt/usb10"), volumes))
+        val volumes = listOf(
+            AndroidVolume(reported, uuid),
+            AndroidVolume(vendor, uuid),
+            AndroidVolume(File("/vendor/usb2"), uuid.lowercase()),
+            AndroidVolume(reported, "vendor.id"),
+            AndroidVolume(null, "missing-path"),
+        )
+        for (sdk in listOf(24, 27, 29, 30, 35)) {
+            val roots = collectStorageRoots(primary, volumes, sdk, File("/missing-storage")).filter { it.isRemovable }
+            assertEquals(listOf(uuid, "vendor.id"), roots.map { it.volumeId })
+            assertTrue(roots.all { it.root === reported })
+        }
+    }
+
+    @Test
+    fun `legacy storage scan skips a UUID already reported at a vendor path regardless of case`() {
+        val storage = Files.createTempDirectory("usb-storage").toFile()
+        try {
+            val reported = File("/vendor/usb0")
+            assertTrue(File(storage, "${uuid.lowercase()}/Music").mkdirs())
+            val other = File(storage, "B60C-E9A9").apply { mkdir() }
+            val roots = collectStorageRoots(primary, listOf(AndroidVolume(reported, uuid)), 27, storage)
+            val drives = roots.filter { it.isRemovable }
+            assertEquals(listOf(reported, other), drives.map { it.root })
+            assertEquals(listOf(uuid, other.name), drives.map { it.volumeId })
+        } finally {
+            storage.deleteRecursively()
         }
     }
 
@@ -152,9 +179,35 @@ class AndroidFileAccessCompatTest {
     private val grant get() = DocumentsContract.buildTreeDocumentUri(authority, "$id:Music")
 
     @Test
-    fun `legacy uses reflection before public API and Android 11 skips reflection`() {
+    fun `legacy public API adds a USB drive when reflection only reports internal storage`() {
+        val primary = File("/storage/emulated/0")
+        val internal = StorageVolumeBuilder("internal", primary, "Internal", Process.myUserHandle(), "mounted")
+            .setIsPrimary(true).build()
+        val disk = File("/mnt/media_rw/$id")
+        val usb = StorageVolumeBuilder(id, disk, "USB", Process.myUserHandle(), "mounted")
+            .setFsUuid(id).setIsPrimary(false).setIsRemovable(true).build()
+        val manager = object {
+            @Suppress("unused")
+            fun getVolumeList() = arrayOf(internal)
+        }
+        val lines = mutableListOf<String>()
+        val logger = ConsoleDiagnosticLogger(output = { lines.add(it) })
+        val volumes = readStorageVolumes(manager, 27, logger) { listOf(internal, usb) }
+        val roots = collectStorageRoots(primary, volumes.map {
+            AndroidVolume(resolveStorageVolumeDirectoryByReflection(it), if (it.isPrimary) "primary" else it.uuid)
+        }, 27, File("/missing-storage"))
+        assertEquals(listOf(primary, disk), roots.map { it.root })
+        assertEquals(id, roots.single { it.isRemovable }.volumeId)
+        assertTrue(lines.any { "method=getVolumeList returned=1" in it })
+        assertTrue(lines.any { "method=getStorageVolumes returned=2" in it })
+    }
+
+    @Test
+    fun `legacy combines both sources independently and Android 11 skips reflection`() {
         val volume = StorageVolumeBuilder(id, File("/mnt/disk"), "USB", Process.myUserHandle(), "mounted")
             .setFsUuid(id).setIsPrimary(false).setIsRemovable(true).build()
+        val other = StorageVolumeBuilder("other", File("/mnt/other"), "USB 2", Process.myUserHandle(), "mounted")
+            .setFsUuid("B60C-E9A9").setIsPrimary(false).setIsRemovable(true).build()
         val manager = object {
             var calls = 0
             @Suppress("unused")
@@ -163,36 +216,93 @@ class AndroidFileAccessCompatTest {
                 return arrayOf(volume)
             }
         }
-        assertEquals(listOf(volume), readStorageVolumes(manager, 27) { error("Unexpected fallback") })
-        assertEquals(listOf(volume), readStorageVolumes(Any(), 29) { listOf(volume) })
-        assertEquals(emptyList(), readStorageVolumes(manager, 30) { emptyList() })
-        assertEquals(1, manager.calls)
+        assertEquals(listOf(volume, other), readStorageVolumes(manager, 24) { listOf(other) })
+        assertEquals(listOf(volume), readStorageVolumes(manager, 29) { throw SecurityException() })
+        assertEquals(listOf(other), readStorageVolumes(Any(), 29) { listOf(other) })
+        assertEquals(listOf(other), readStorageVolumes(manager, 30) { listOf(other) })
+        assertEquals(2, manager.calls)
     }
 
     @Test
-    fun `legacy unmounted status is checked against the same public volume only`() {
-        fun volume(path: String, uuid: String?, state: String) =
-            StorageVolumeBuilder(path, File(path), "USB", Process.myUserHandle(), state)
-                .apply { if (uuid != null) setFsUuid(uuid) }
-                .setIsPrimary(false).setIsRemovable(true).build()
-
+    fun `legacy unmounted status does not replace the reflected path`() {
+        val volume = StorageVolumeBuilder(id, File("/mnt/media_rw/$id"), "USB", Process.myUserHandle(), "unmounted")
+            .setFsUuid(id).build()
         val manager = object {
             @Suppress("unused")
-            fun getVolumeList() = arrayOf(
-                volume("/mnt/disk", id, "unmounted"),
-                volume("/mnt/second", null, "unmounted"),
-                volume("/mnt/removed", "ABCD-1234", "unmounted"),
-            )
+            fun getVolumeList() = arrayOf(volume)
         }
-        val result = readStorageVolumes(manager, 27) {
-            listOf(
-                volume("/storage/$id", id, "mounted_ro"),
-                volume("/mnt/second", null, "mounted"),
-                volume("/mnt/removed", "OTHER", "mounted"),
-            )
+        assertEquals(listOf(volume), readStorageVolumes(manager, 27) { emptyList() })
+    }
+
+    @Test
+    @Config(sdk = [27, 35])
+    fun `blank UUIDs use the missing UUID path and keep distinct drives visible`() {
+        val app: Application = RuntimeEnvironment.getApplication()
+        val manager = requireNotNull(app.getSystemService(StorageManager::class.java))
+        val temp = Files.createTempDirectory("usb-blank-uuid").toFile().canonicalFile
+        try {
+            val disks = listOf("", "", "  ").mapIndexed { index, uuid ->
+                val disk = File(temp, "disk$index")
+                File(disk, "Album$index").mkdirs()
+                val volume = StorageVolumeBuilder("usb$index", disk, "USB", Process.myUserHandle(), "mounted")
+                    .setFsUuid(uuid).setIsPrimary(false).setIsEmulated(false).setIsRemovable(true).build()
+                shadowOf(manager).addStorageVolume(volume)
+                disk
+            }
+            val roots = listAndroidStorageRoots(app)
+            for (disk in disks) {
+                val root = roots.single { it.root == disk }
+                assertTrue(root.isRemovable)
+                assertNull(root.volumeId)
+            }
+        } finally {
+            shadowOf(manager).resetStorageVolumeList()
+            temp.deleteRecursively()
         }
-        assertEquals(listOf("mounted_ro", "mounted", "unmounted"), result.map { it.state })
-        assertEquals("unmounted", readStorageVolumes(manager, 27) { emptyList() }.first().state)
+    }
+
+    @Test
+    @Config(sdk = [27, 35])
+    fun `a reported UUID path marked primary is listed and actual reads determine access`() {
+        val app: Application = RuntimeEnvironment.getApplication()
+        val manager = requireNotNull(app.getSystemService(StorageManager::class.java))
+        val disk = Files.createTempDirectory("usb-state").toFile().canonicalFile
+        try {
+            File(disk, "song.mp3").createNewFile()
+            // Legacy getPath() can expose a usable path even when the head unit reports unmounted.
+            val state = if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) "unmounted" else "mounted"
+            val volume = StorageVolumeBuilder(id, disk, "USB", Process.myUserHandle(), state)
+                .setFsUuid(id).setIsPrimary(true).setIsEmulated(false).build()
+            shadowOf(manager).addStorageVolume(volume)
+            val root = listAndroidStorageRoots(app).single { it.volumeId == id }
+            val reader = AndroidFolderReader(app)
+            assertTrue(reader.canScanLocalDirectory(disk))
+            assertEquals("song.mp3", reader.children(root.reference, forPicker = true)?.single()?.name)
+            assertEquals("song.mp3", reader.children(root.reference)?.single()?.name)
+            disk.deleteRecursively()
+            assertTrue(listAndroidStorageRoots(app).any { it.volumeId == id })
+            assertNull(reader.children(root.reference, forPicker = true))
+            assertNull(reader.children(root.reference))
+        } finally {
+            shadowOf(manager).resetStorageVolumeList()
+            disk.deleteRecursively()
+        }
+    }
+
+    @Test
+    @Config(sdk = [30, 35])
+    fun `a UUID without a public directory does not invent a path on Android 11 and later`() {
+        val app: Application = RuntimeEnvironment.getApplication()
+        val manager = requireNotNull(app.getSystemService(StorageManager::class.java))
+        val volume = StorageVolumeBuilder(id, File("/storage/$id"), "USB", Process.myUserHandle(), "unmounted")
+            .setFsUuid(id).setIsPrimary(false).setIsRemovable(true).build()
+        shadowOf(manager).addStorageVolume(volume)
+        try {
+            assertNull(volume.directory)
+            assertFalse(listAndroidStorageRoots(app).any { it.volumeId == id && it.root != null })
+        } finally {
+            shadowOf(manager).resetStorageVolumeList()
+        }
     }
 
     @Test
@@ -200,7 +310,7 @@ class AndroidFileAccessCompatTest {
     fun `system reported read only drive appears once and can be imported without broad access`() {
         val app: Application = RuntimeEnvironment.getApplication()
         val manager = requireNotNull(app.getSystemService(StorageManager::class.java))
-        val disk = Files.createTempDirectory("usb-read-only").toFile()
+        val disk = Files.createTempDirectory("usb-read-only").toFile().canonicalFile
         try {
             val volume = StorageVolumeBuilder(id, disk, "USB", Process.myUserHandle(), "mounted_ro")
                 .setFsUuid(id).setIsPrimary(false).setIsRemovable(true).build()
@@ -224,47 +334,50 @@ class AndroidFileAccessCompatTest {
             File(storage, "self").mkdir()
             val alias = File(storage, id).apply { mkdir() }
             val extra = File(storage, "SECOND").apply { mkdir() }
-            val volumes = listOf(AndroidVolume(File("/mnt/media_rw/$id"), id, "mounted_ro", "My USB"))
+            val volumes = listOf(AndroidVolume(File("/mnt/media_rw/$id"), id, "My USB"))
             val roots = collectStorageRoots(primary, volumes, 27, storage)
-            assertEquals(listOf(primary, alias, extra).map { it.canonicalFile }, roots.map { requireNotNull(it.root) })
-            assertEquals("My USB", roots[1].label)
-            val removed = listOf(volumes.single().copy(state = "removed"))
-            assertEquals(listOf(primary, extra).map { it.canonicalFile }, collectStorageRoots(primary, removed, 27, storage).map { requireNotNull(it.root) })
+            assertEquals(setOf(primary, alias, extra), roots.map { it.root }.toSet())
+            assertEquals(3, roots.size)
+            assertEquals("My USB", roots.single { it.volumeId == id }.label)
         } finally {
             temp.deleteRecursively()
         }
     }
 
     @Test
-    fun `unavailable alias does not hide the system reported mnt path`() {
+    fun `a missing alias leaves even an inaccessible reported mnt path visible`() {
         val temp = Files.createTempDirectory("missing-alias").toFile()
         try {
-            val reported = object : File("/mnt/media_rw/$id") {
-                override fun exists() = true
-                override fun isDirectory() = true
-                override fun list() = arrayOf("Music")
-            }
+            val reported = File("/mnt/media_rw/$id")
             val roots = collectStorageRoots(
-                File(temp, "primary"), listOf(AndroidVolume(reported, id, "mounted")), 27, File(temp, "storage"),
+                File(temp, "primary"), listOf(AndroidVolume(reported, id)), 27, File(temp, "storage"),
             )
-            assertEquals(reported.canonicalFile, roots.single().root)
+            assertEquals(reported, roots.single().root)
         } finally {
             temp.deleteRecursively()
         }
     }
 
     @Test
-    fun `reported custom paths survive missing UUID and unknown state without probing neighboring mounts`() {
+    fun `only readable directories qualify without a UUID and duplicate mount fingerprints collapse`() {
         val temp = Files.createTempDirectory("reported").toFile()
         try {
             val primary = File(temp, "primary").apply { mkdir() }
             val vendor = File(temp, "vendor").apply { mkdir() }
             File(vendor, "Album").mkdir()
             File(temp, "other").mkdir()
-            val volumes = listOf(AndroidVolume(vendor, null, null), AndroidVolume(vendor, null, "unknown"))
+            val copy = File(temp, "copy").apply { mkdir() }
+            val alias = File(copy, "Album").apply { mkdir() }
+            alias.setLastModified(File(vendor, "Album").lastModified())
+            val regularFile = File(temp, "file").apply { createNewFile() }
+            val unreadable = object : File(temp, "other") {
+                override fun canRead() = false
+            }
+            val volumes = listOf(vendor, vendor, copy, regularFile, unreadable, File(temp, "missing"))
+                .map { AndroidVolume(it, null) }
             for (sdk in listOf(24, 27, 29, 30, 35)) {
                 val roots = collectStorageRoots(primary, volumes, sdk, File(temp, "storage"))
-                assertEquals(vendor.canonicalFile, roots.single { it.isRemovable }.root)
+                assertEquals(vendor, roots.single { it.isRemovable }.root)
             }
         } finally {
             temp.deleteRecursively()
@@ -280,9 +393,9 @@ class AndroidFileAccessCompatTest {
             val storage = File(temp, "storage")
             File(storage, id).mkdirs()
             val directory = File(temp, "real").apply { mkdir() }
-            val volumes = listOf(AndroidVolume(directory, id, "mounted"))
-            assertEquals(directory.canonicalFile, collectStorageRoots(primary, volumes, 35, storage).single { it.isRemovable }.root)
-            assertEquals(listOf(primary.canonicalFile), collectStorageRoots(primary, emptyList(), 30, storage).map { requireNotNull(it.root) })
+            val volumes = listOf(AndroidVolume(directory, id))
+            assertEquals(directory, collectStorageRoots(primary, volumes, 35, storage).single { it.isRemovable }.root)
+            assertEquals(listOf(primary), collectStorageRoots(primary, emptyList(), 30, storage).map { it.root })
         } finally {
             temp.deleteRecursively()
         }
@@ -294,7 +407,8 @@ class AndroidFileAccessCompatTest {
         val roots = collectAuthorizedRoots(listOf(grant, grant, other), emptyList(), emptyList()) { it == grant }
         assertEquals(grant, roots.single().treeUri)
         assertEquals("Music", roots.single().label)
-        assertTrue(collectAuthorizedRoots(listOf(grant), emptyList(), listOf(AndroidVolume(null, id, "removed"))) { true }.isEmpty())
+        val pathless = collectAuthorizedRoots(listOf(grant), emptyList(), listOf(AndroidVolume(null, id))) { true }
+        assertEquals(grant, pathless.single().treeUri)
         val disk = Files.createTempDirectory("direct").toFile()
         try {
             val direct = listOf(AndroidStorageRoot("USB", disk, true, volumeId = id))
@@ -403,26 +517,42 @@ class AndroidFileAccessCompatTest {
     }
 
     @Test
-    fun `successful empty listFiles does not trigger a second read`() {
+    fun `legacy empty list is successful without a second read`() {
         val directory = object : File("/mnt/empty") {
-            override fun listFiles(): Array<File> = emptyArray()
-            override fun list(): Array<String> = throw AssertionError("Unexpected fallback")
+            override fun list(): Array<String> = emptyArray()
+            override fun listFiles(): Array<File> = throw AssertionError("Unexpected fallback")
         }
         assertEquals(emptyList(), directory.listDirectoryCompat())
     }
 
     @Test
     @Config(sdk = [24, 27])
-    fun `legacy list recovers unavailable NIO and listFiles despite a false canRead`() {
+    fun `legacy list is used first even if canRead is false`() {
         val directory = object : File("/mnt/lyn-test-missing") {
             override fun exists() = true
             override fun isDirectory() = true
             override fun canRead() = false
-            override fun listFiles(): Array<File>? = throw SecurityException()
+            override fun listFiles(): Array<File>? = throw AssertionError("Unexpected fallback")
             override fun list(): Array<String> = arrayOf("Music")
         }
         assertEquals(DirectoryAccess.NonEmpty, directory.directoryAccess())
         assertEquals(listOf(File(directory, "Music")), directory.listDirectoryCompat())
+    }
+
+    @Test
+    @Config(sdk = [35])
+    fun `modern directory listing tries NIO before legacy reads`() {
+        val root = Files.createTempDirectory("lyn-nio-first").toFile()
+        try {
+            val directory = object : File(root.path) {
+                override fun list(): Array<String> = throw AssertionError("Unexpected list")
+                override fun listFiles(): Array<File> = throw AssertionError("Unexpected listFiles")
+            }
+            val song = File(root, "song.flac").apply { createNewFile() }
+            assertEquals(listOf(song), directory.listDirectoryCompat())
+        } finally {
+            root.deleteRecursively()
+        }
     }
 
     @Test

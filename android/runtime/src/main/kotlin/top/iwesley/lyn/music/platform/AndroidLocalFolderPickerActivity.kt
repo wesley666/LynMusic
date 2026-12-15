@@ -65,6 +65,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import top.iwesley.lyn.music.core.model.GlobalDiagnosticLogger
 import top.iwesley.lyn.music.core.model.LocalFolderSelection
+import top.iwesley.lyn.music.core.model.info
 import top.iwesley.lyn.music.core.model.warn
 import java.io.File
 import java.util.Locale
@@ -163,7 +164,12 @@ internal fun Context.observeStorageChanges(refresh: () -> Unit): () -> Unit {
 
 private fun Context.observeMediaBroadcasts(onChange: () -> Unit): () -> Unit {
     val receiver = object : BroadcastReceiver() {
-        override fun onReceive(context: Context, intent: Intent) = onChange()
+        override fun onReceive(context: Context, intent: Intent) {
+            GlobalDiagnosticLogger.info(LOCAL_IMPORT_LOG_TAG) {
+                "storage-event action=${intent.action} root=${intent.data?.path}"
+            }
+            onChange()
+        }
     }
     val filter = IntentFilter().apply {
         addAction(Intent.ACTION_MEDIA_MOUNTED)
@@ -180,7 +186,12 @@ private fun Context.observeMediaBroadcasts(onChange: () -> Unit): () -> Unit {
 @RequiresApi(Build.VERSION_CODES.R)
 private fun Context.observeVolumes(manager: StorageManager, onChange: () -> Unit): () -> Unit {
     val callback = object : StorageManager.StorageVolumeCallback() {
-        override fun onStateChanged(volume: StorageVolume) = onChange()
+        override fun onStateChanged(volume: StorageVolume) {
+            GlobalDiagnosticLogger.info(LOCAL_IMPORT_LOG_TAG) {
+                "storage-event uuid=${volume.uuid} state=${volume.state} root=${volume.directory}"
+            }
+            onChange()
+        }
     }
     manager.registerStorageVolumeCallback(mainExecutor, callback)
     return { manager.unregisterStorageVolumeCallback(callback) }
@@ -372,7 +383,7 @@ private fun AndroidStorageRootList(
             LazyColumn(
                 modifier = Modifier.weight(1f),
             ) {
-                items(roots, key = { it.reference }) { root ->
+                items(roots, key = { "${it.volumeId}:${it.reference}" }) { root ->
                     AndroidStorageRootRow(
                         root = root,
                         onClick = { onRootSelected(root) },
@@ -403,7 +414,7 @@ private fun AndroidDirectoryList(
     LaunchedEffect(directory, refreshKey) {
         listing = AndroidDirectoryListing(isLoading = true)
         listing = withContext(Dispatchers.IO) {
-            context.loadAndroidDirectoryListing(directory.reference)
+            context.loadAndroidDirectoryListing(directory.reference, atRoot)
         }
     }
     Column(
@@ -628,10 +639,17 @@ private data class AndroidDirectoryListing(
 private val AndroidFolderEntry.isAudio: Boolean
     get() = !isDirectory && name.substringAfterLast('.', "").lowercase() in androidAudioFileExtensions
 
-private fun Context.loadAndroidDirectoryListing(reference: String): AndroidDirectoryListing {
+private fun Context.loadAndroidDirectoryListing(reference: String, atRoot: Boolean): AndroidDirectoryListing {
+    val logger = if (atRoot) GlobalDiagnosticLogger else null
+    logger?.info(LOCAL_IMPORT_LOG_TAG) {
+        "storage-open root=${if (reference.startsWith('/')) reference else "SAF"}"
+    }
     return runCatching {
-        val children = AndroidFolderReader(this).children(reference, forPicker = true)
-            ?: return AndroidDirectoryListing(errorMessage = uiText(Res.string.folder_picker_folder_unreadable))
+        val children = AndroidFolderReader(this).children(reference, forPicker = true, logger = logger)
+        if (children == null) {
+            logger?.warn(LOCAL_IMPORT_LOG_TAG) { "storage-open result=unreadable" }
+            return AndroidDirectoryListing(errorMessage = uiText(Res.string.folder_picker_folder_unreadable))
+        }
         val entries = children.sortedWith(
             compareBy<AndroidFolderEntry> {
                 when {
@@ -643,6 +661,7 @@ private fun Context.loadAndroidDirectoryListing(reference: String): AndroidDirec
         )
         AndroidDirectoryListing(entries = entries)
     }.getOrElse { throwable ->
+        logger?.warn(LOCAL_IMPORT_LOG_TAG) { "storage-open result=failed error=${throwable.javaClass.simpleName}" }
         AndroidDirectoryListing(
             errorMessage = throwable.uiErrorText(uiText(Res.string.folder_picker_folder_unreadable)),
         )
