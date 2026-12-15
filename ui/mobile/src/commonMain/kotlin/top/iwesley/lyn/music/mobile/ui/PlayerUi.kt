@@ -59,6 +59,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -1262,10 +1263,15 @@ private fun PlayerOverlay(
             // Phone controls use the full width so the outer buttons keep their touch targets.
             val contentModifier = Modifier.fillMaxWidth()
                 .padding(horizontal = if (isPhonePortrait) 16.dp else 0.dp)
+            val playerPadding = if (isPhonePortrait) {
+                Modifier
+                    .windowInsetsPadding(WindowInsets.statusBars.only(WindowInsetsSides.Top))
+                    .padding(top = 4.dp, bottom = PLAYER_VERTICAL_PADDING)
+            } else {
+                Modifier.padding(horizontal = 26.dp, vertical = PLAYER_VERTICAL_PADDING)
+            }
             Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = if (isPhonePortrait) 0.dp else 26.dp, vertical = PLAYER_VERTICAL_PADDING),
+                modifier = Modifier.fillMaxSize().then(playerPadding),
                 verticalArrangement = Arrangement.spacedBy(20.dp),
             ) {
                 if (!isPureMode) {
