@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="media_store_title">System music library</string>
+    <string name="media_store_info">Automatically sync audio indexed by Android on this device and external drives.</string>
+    <string name="media_store_permission">Audio access is required. Tap Rescan to grant access or allow it in system settings.</string>
+    <string name="media_store_denied">Allow audio access to add the system music library.</string>
+    <string name="media_store_query_failed">Could not read the system music library. Try again later.</string>
+    <string name="media_store_minimum_size">Minimum file size</string>
+    <string name="media_store_no_limit">No limit</string>
+    <string name="media_store_exclusions">Excluded folders</string>
+    <string name="media_store_exclusion_hint">Select folders to exclude, including their subfolders.</string>
+    <string name="media_store_empty_folders">No audio folders found</string>
+    <string name="media_store_synced">System music library synced.</string>
+    <string name="media_store_size_kb">%1$d KB</string>
+    <string name="media_store_size_mb">%1$d MB</string>
+</resources>

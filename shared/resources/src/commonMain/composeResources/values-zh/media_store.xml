@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="media_store_title">系统音乐库</string>
+    <string name="media_store_info">自动同步 Android 已收录的内置及外置存储中的音频。</string>
+    <string name="media_store_permission">需要音频读取权限，请点击重新扫描授权，或前往系统设置开启。</string>
+    <string name="media_store_denied">请允许读取音频后再添加系统音乐库。</string>
+    <string name="media_store_query_failed">无法读取系统音乐库，请稍后重试。</string>
+    <string name="media_store_minimum_size">最小文件大小</string>
+    <string name="media_store_no_limit">不限制</string>
+    <string name="media_store_exclusions">排除文件夹</string>
+    <string name="media_store_exclusion_hint">勾选要排除的文件夹，子文件夹也会被排除。</string>
+    <string name="media_store_empty_folders">暂无音频文件夹</string>
+    <string name="media_store_synced">系统音乐库同步完成。</string>
+    <string name="media_store_size_kb">%1$d KB</string>
+    <string name="media_store_size_mb">%1$d MB</string>
+</resources>

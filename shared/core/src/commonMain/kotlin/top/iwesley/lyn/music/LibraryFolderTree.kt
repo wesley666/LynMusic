@@ -1,5 +1,6 @@
 package top.iwesley.lyn.music
 
+import top.iwesley.lyn.music.core.model.MEDIA_STORE_SOURCE_ID
 import top.iwesley.lyn.music.core.model.Track
 
 data class LibraryFolderKey(
@@ -40,8 +41,12 @@ fun deriveLibraryFolderTree(
     tracks.forEach { track ->
         val sourceId = track.sourceId
         val rootKey = LibraryFolderKey(sourceId = sourceId, path = "")
-        val pathSegments = normalizedLibraryFolderPathSegments(track.relativePath)
-        val parentSegments = pathSegments.dropLast(1)
+        val parentSegments = if (sourceId == MEDIA_STORE_SOURCE_ID && track.relativePath.startsWith("content://")) {
+            // No folder metadata was available. The URI is only a fallback identity.
+            emptyList()
+        } else {
+            normalizedLibraryFolderPathSegments(track.relativePath).dropLast(1)
+        }
         statsByKey.getOrPut(rootKey) { MutableLibraryFolderStats() }.trackCount += 1
         if (parentSegments.isEmpty()) {
             statsByKey.getOrPut(rootKey) { MutableLibraryFolderStats() }.directTrackCount += 1

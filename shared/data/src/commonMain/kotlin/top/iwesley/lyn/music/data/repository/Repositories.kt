@@ -243,6 +243,8 @@ interface TrackPlaybackStatsRepository {
 }
 
 interface ImportSourceRepository {
+    val mediaStore: MediaStoreIndex? get() = null
+    suspend fun requestMediaStorePermission(): Boolean = false
     fun observeSources(): Flow<List<SourceWithStatus>>
     suspend fun importLocalFolder(): Result<ImportScanSummary?>
     suspend fun importLocalFolder(progressSink: ImportScanProgressSink): Result<ImportScanSummary?> {
@@ -691,7 +693,10 @@ class RoomImportSourceRepository(
     private val secureCredentialStore: SecureCredentialStore,
     private val offlineDownloadGateway: OfflineDownloadGateway = UnsupportedOfflineDownloadGateway,
     private val addressSelector: RemoteSourceAddressSelector = RemoteSourceAddressSelector(),
+    override val mediaStore: MediaStoreIndex? = null,
 ) : ImportSourceRepository {
+    override suspend fun requestMediaStorePermission(): Boolean = gateway.requestMediaStorePermission()
+
     private val navidromeScanLocks = mutableMapOf<String, Mutex>()
     private val navidromeScanLocksMutex = Mutex()
 
@@ -1813,8 +1818,13 @@ class RoomImportSourceRepository(
                 }
                 return@runCatching rescanNavidromeSource(source, progressSink)
             }
+            if (source.type == ImportSourceType.MEDIA_STORE) {
+                requestMediaStorePermission()
+                return@runCatching checkNotNull(mediaStore).sync(progressSink)
+            }
             val summary = runScan(source.copy(lastScannedAt = now()), progressSink) {
                 when (source.type) {
+                    ImportSourceType.MEDIA_STORE -> error("MediaStore uses its own index")
                     ImportSourceType.LOCAL_FOLDER -> gateway.scanLocalFolder(
                         selection = LocalFolderSelection(
                             label = source.label,
@@ -1922,6 +1932,10 @@ class RoomImportSourceRepository(
         return runCatching {
             val source = database.importSourceDao().getById(sourceId)?.toDomain()
                 ?: error("Source $sourceId does not exist.")
+            if (source.type == ImportSourceType.MEDIA_STORE) {
+                checkNotNull(mediaStore).setEnabled(enabled)
+                return@runCatching
+            }
             database.importSourceDao().upsert(source.copy(enabled = enabled).toEntity())
             rebuildLibrarySummaries()
         }
@@ -1931,6 +1945,10 @@ class RoomImportSourceRepository(
         return runCatching {
             val source = database.importSourceDao().getById(sourceId)?.toDomain()
                 ?: error("Source $sourceId does not exist.")
+            if (source.type == ImportSourceType.MEDIA_STORE) {
+                checkNotNull(mediaStore).delete { deleteSourceRecords(source.id) }
+                return@runCatching
+            }
             database.offlineDownloadDao().getBySourceId(source.id)
                 .mapNotNull { it.localMediaLocator }
                 .forEach { locator -> offlineDownloadGateway.delete(locator) }
@@ -1940,18 +1958,22 @@ class RoomImportSourceRepository(
                 secureCredentialStore.remove(fnMusicAccessCodeCredentialKey(source.id))
                 FnMusicSessions.invalidate(source.id)
             }
-            database.favoriteTrackDao().deleteBySourceId(source.id)
-            cleanupPlaylistsForDeletedSource(source.id)
-            database.trackPlaybackStatsDao().deleteBySourceId(source.id)
-            database.trackDao().deleteBySourceId(source.id)
-            database.lyricsCacheDao().deleteByTrackIdPrefix(trackIdPrefix(source.id))
-            database.lyricsOffsetDao().deleteByPrefix(trackIdPrefix(source.id))
-            LyricsChanges.publish(null)
-            database.importIndexStateDao().deleteBySourceId(source.id)
-            database.importSourceDao().deleteById(source.id)
-            addressSelector.invalidate(source.id)
-            rebuildLibrarySummaries()
+            deleteSourceRecords(source.id)
         }
+    }
+
+    private suspend fun deleteSourceRecords(sourceId: String) {
+        database.favoriteTrackDao().deleteBySourceId(sourceId)
+        cleanupPlaylistsForDeletedSource(sourceId)
+        database.trackPlaybackStatsDao().deleteBySourceId(sourceId)
+        database.trackDao().deleteBySourceId(sourceId)
+        database.lyricsCacheDao().deleteByTrackIdPrefix(trackIdPrefix(sourceId))
+        database.lyricsOffsetDao().deleteByPrefix(trackIdPrefix(sourceId))
+        LyricsChanges.publish(null)
+        database.importIndexStateDao().deleteBySourceId(sourceId)
+        database.importSourceDao().deleteById(sourceId)
+        addressSelector.invalidate(sourceId)
+        rebuildLibrarySummaries()
     }
 
     private suspend fun cleanupPlaylistsForDeletedSource(sourceId: String) {
@@ -2709,43 +2731,45 @@ class RoomImportSourceRepository(
         }
     }
 
-    private suspend fun rebuildLibrarySummaries() {
-        val enabledSourceIds = database.importSourceDao().getAll()
-            .asSequence()
-            .filter { it.isLocalIndexedEnabled() }
-            .map { it.id }
-            .toList()
-        database.artistDao().deleteAll()
-        database.albumDao().deleteAll()
-        if (enabledSourceIds.isEmpty()) return
+    private suspend fun rebuildLibrarySummaries() = database.rebuildIndexedSummaries()
+}
 
-        val artistEntities = database.trackDao()
-            .getArtistSummariesBySourceIds(enabledSourceIds)
-            .map { row ->
-                ArtistEntity(
-                    id = artistIdFor(row.name),
-                    name = row.name,
-                    trackCount = row.trackCount,
-                )
-            }
+internal suspend fun LynMusicDatabase.rebuildIndexedSummaries() {
+    val enabledSourceIds = importSourceDao().getAll()
+        .asSequence()
+        .filter { it.isLocalIndexedEnabled() }
+        .map { it.id }
+        .toList()
+    artistDao().deleteAll()
+    albumDao().deleteAll()
+    if (enabledSourceIds.isEmpty()) return
 
-        val albumEntities = database.trackDao()
-            .getAlbumSummariesBySourceIds(enabledSourceIds)
-            .map { row ->
-                AlbumEntity(
-                    id = row.id,
-                    title = row.title,
-                    artistName = row.artistName,
-                    trackCount = row.trackCount,
-                )
-            }
-
-        if (artistEntities.isNotEmpty()) {
-            database.artistDao().upsertAll(artistEntities)
+    val artistEntities = trackDao()
+        .getArtistSummariesBySourceIds(enabledSourceIds)
+        .map { row ->
+            ArtistEntity(
+                id = artistIdFor(row.name),
+                name = row.name,
+                trackCount = row.trackCount,
+            )
         }
-        if (albumEntities.isNotEmpty()) {
-            database.albumDao().upsertAll(albumEntities)
+
+    val albumEntities = trackDao()
+        .getAlbumSummariesBySourceIds(enabledSourceIds)
+        .map { row ->
+            AlbumEntity(
+                id = row.id,
+                title = row.title,
+                artistName = row.artistName,
+                trackCount = row.trackCount,
+            )
         }
+
+    if (artistEntities.isNotEmpty()) {
+        artistDao().upsertAll(artistEntities)
+    }
+    if (albumEntities.isNotEmpty()) {
+        albumDao().upsertAll(albumEntities)
     }
 }
 
@@ -4522,7 +4546,7 @@ private fun albumIdFor(artistName: String?, albumTitle: String): String {
     return "album:${artistName.orEmpty().trim().lowercase()}:${albumTitle.trim().lowercase()}"
 }
 
-private fun ImportedTrackCandidate.toTrackEntity(
+internal fun ImportedTrackCandidate.toTrackEntity(
     sourceId: String,
     scannedAt: Long,
     existingAddedAtByTrackId: Map<String, Long>,
@@ -4814,7 +4838,7 @@ private fun ImportSourceEntity.toDomain(): ImportSource {
     )
 }
 
-private fun ImportSource.toEntity(): ImportSourceEntity {
+internal fun ImportSource.toEntity(): ImportSourceEntity {
     return ImportSourceEntity(
         id = id,
         type = type.name,
@@ -5011,4 +5035,4 @@ const val LRCLIB_JSON_MAP_EXTRACTOR = "json-map:lyrics=syncedLyrics|plainLyrics,
 private val LRCLIB_REMOVED_QUERY_KEYS = setOf("album_name", "duration")
 
 /** Keeps `IN (...)` queries under SQLite's bound-parameter limit. */
-private const val SQLITE_IN_CLAUSE_CHUNK_SIZE = 500
+internal const val SQLITE_IN_CLAUSE_CHUNK_SIZE = 500

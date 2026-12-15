@@ -1180,9 +1180,16 @@ internal fun SourceCard(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(state.source.label, fontWeight = FontWeight.Bold)
+                    Text(
+                        if (state.source.type == top.iwesley.lyn.music.core.model.ImportSourceType.MEDIA_STORE) {
+                            uiString(Res.string.media_store_title)
+                        } else state.source.label,
+                        fontWeight = FontWeight.Bold,
+                    )
                     Text(
                         when (state.source.type) {
+                            top.iwesley.lyn.music.core.model.ImportSourceType.MEDIA_STORE ->
+                                uiString(Res.string.media_store_info)
                             top.iwesley.lyn.music.core.model.ImportSourceType.LOCAL_FOLDER ->
                                 displayLocalFolderReference(state.source.rootReference).displayText()
                             top.iwesley.lyn.music.core.model.ImportSourceType.SAMBA,

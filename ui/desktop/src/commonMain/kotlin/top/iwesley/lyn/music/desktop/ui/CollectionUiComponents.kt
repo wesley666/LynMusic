@@ -1178,6 +1178,8 @@ internal fun SourceCard(
                     Text(state.source.label, fontWeight = FontWeight.Bold)
                     Text(
                         when (state.source.type) {
+                            top.iwesley.lyn.music.core.model.ImportSourceType.MEDIA_STORE ->
+                                uiString(Res.string.media_store_info)
                             top.iwesley.lyn.music.core.model.ImportSourceType.LOCAL_FOLDER ->
                                 displayLocalFolderReference(state.source.rootReference).displayText()
                             top.iwesley.lyn.music.core.model.ImportSourceType.SAMBA,

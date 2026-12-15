@@ -89,6 +89,8 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import top.iwesley.lyn.music.ANDROID_AUTOMOTIVE_PLATFORM_NAME
+import top.iwesley.lyn.music.ANDROID_PLATFORM_NAME
 import top.iwesley.lyn.music.SharedGraph
 import top.iwesley.lyn.music.SharedRuntimeServices
 import top.iwesley.lyn.music.buildSharedGraph
@@ -368,6 +370,7 @@ private fun createAndroidRuntimeGraph(
         name = platformName,
         capabilities = PlatformCapabilities(
             supportsLocalFolderImport = true,
+            supportsMediaStoreImport = platformName == ANDROID_PLATFORM_NAME || platformName == ANDROID_AUTOMOTIVE_PLATFORM_NAME,
             supportsSambaImport = true,
             supportsWebDavImport = true,
             supportsNavidromeImport = true,
@@ -384,9 +387,10 @@ private fun createAndroidRuntimeGraph(
     val desktopLyricsPlatformService = AndroidDesktopLyricsPlatformService(context)
     val sharedScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     return try {
+        val resumedEvents = activityActions.activityResumedEvents
         val dateChangeNotifier = AndroidDailyRecommendationDateChangeNotifier(
             context = context,
-            activityResumedEvents = activityActions.activityResumedEvents,
+            activityResumedEvents = resumedEvents,
             dateKeyProvider = AndroidDailyRecommendationDateKeyProvider,
             scope = sharedScope,
         )
@@ -395,6 +399,12 @@ private fun createAndroidRuntimeGraph(
             database = database,
             runtimeServices = SharedRuntimeServices(
                 importSourceGateway = AndroidImportSourceGateway(context, activityActions, logger, navidromeHttpClient),
+                mediaStoreIndex = if (platform.capabilities.supportsMediaStoreImport) {
+                    sharedScope.launch(start = CoroutineStart.UNDISPATCHED) {
+                        resumedEvents.collect { AndroidMediaStoreRuntime.onResume() }
+                    }
+                    AndroidMediaStoreRuntime.get(context, database)
+                } else null,
                 secureCredentialStore = secureStore,
                 sambaCachePreferencesStore = appPreferencesStore,
                 themePreferencesStore = appPreferencesStore,
@@ -1713,6 +1723,9 @@ private class AndroidImportSourceGateway(
     private val navidromeHttpClient: LyricsHttpClient,
 ) : ImportSourceGateway {
     private val context = context.applicationContext
+
+    override suspend fun requestMediaStorePermission(): Boolean =
+        context.hasMediaStoreAccess() || activityActions.requestPermission(mediaStoreReadPermission(Build.VERSION.SDK_INT))
 
     override suspend fun pickLocalFolder(): LocalFolderSelection? {
         return activityActions.pickLocalFolder(LocalFolderPickerMode.Automatic)

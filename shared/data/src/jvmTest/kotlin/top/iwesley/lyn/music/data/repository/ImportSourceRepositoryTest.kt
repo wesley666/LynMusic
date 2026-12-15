@@ -2289,7 +2289,7 @@ private fun createRepository(
     )
 }
 
-private fun createImportTestDatabase(): LynMusicDatabase {
+internal fun createImportTestDatabase(): LynMusicDatabase {
     val path = Files.createTempFile("lynmusic-import-sources", ".db")
     return buildLynMusicDatabase(
         Room.databaseBuilder<LynMusicDatabase>(name = path.absolutePathString()),
@@ -2345,7 +2345,7 @@ private fun navidromeSourceEntity(
     )
 }
 
-private class RecordingImportSourceGateway(
+internal class RecordingImportSourceGateway(
     var nextLocalFolderSelection: LocalFolderSelection? = null,
     private val scanReport: ImportScanReport = ImportScanReport(tracks = emptyList()),
     private val localFolderScanHandler: (suspend (LocalFolderSelection, String) -> ImportScanReport)? = null,
@@ -2547,7 +2547,7 @@ private class RecordingImportSourceGateway(
     }
 }
 
-private class ImportTestSecureCredentialStore(
+internal class ImportTestSecureCredentialStore(
     private val values: MutableMap<String, String> = linkedMapOf(),
 ) : SecureCredentialStore {
     override suspend fun put(key: String, value: String) {

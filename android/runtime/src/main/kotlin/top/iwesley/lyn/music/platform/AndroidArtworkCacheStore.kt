@@ -1,9 +1,14 @@
 package top.iwesley.lyn.music.platform
 
+import android.content.ContentResolver
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
+import android.net.Uri
+import android.os.Build
+import android.util.Size
+import java.io.ByteArrayOutputStream
 import java.io.File
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -29,18 +34,18 @@ import top.iwesley.lyn.music.core.model.stableArtworkCacheHash
 import top.iwesley.lyn.music.domain.readRemotePlaybackUrlCandidateWithFallback
 
 fun createAndroidArtworkCacheStore(context: Context): ArtworkCacheStore {
-    return SharedAndroidArtworkCacheStore.get(context.applicationContext.cacheDir)
+    return SharedAndroidArtworkCacheStore.get(context.applicationContext.cacheDir, context.applicationContext.contentResolver)
 }
 
 internal object SharedAndroidArtworkCacheStore {
     private val stores = java.util.concurrent.ConcurrentHashMap<String, ArtworkCacheStore>()
 
-    fun get(cacheDirectory: File): ArtworkCacheStore {
+    fun get(cacheDirectory: File, resolver: ContentResolver? = null): ArtworkCacheStore {
         val directory = File(cacheDirectory, "artwork-cache")
         val canonicalPath = directory.canonicalPath
         return synchronized(stores) {
             stores[canonicalPath] ?: CoordinatedArtworkCacheStore(
-                AndroidArtworkCacheBackend(directory),
+                AndroidArtworkCacheBackend(directory, resolver),
                 Dispatchers.IO,
             ).also { store ->
                 stores[canonicalPath] = store
@@ -58,11 +63,16 @@ internal object SharedAndroidArtworkCacheStore {
 
 private class AndroidArtworkCacheBackend(
     directory: File,
+    private val resolver: ContentResolver?,
 ) : ArtworkCacheBackend {
     private val directory = directory.apply { mkdirs() }
     private val targetRegistry = ArtworkCachedTargetRegistry()
     override suspend fun prepare(locator: String, cacheKey: String, allowLegacy: Boolean): PreparedArtwork? {
-        if (allowLegacy && locator != cacheKey) {
+        if (locator.startsWith("content://media/")) {
+            val bytes = readMediaStoreCover(locator) ?: return null
+            return PreparedArtwork(locator, bytes)
+        }
+        if (allowLegacy && locator != cacheKey && !cacheKey.startsWith("mediastore-art:")) {
             findValidArtworkCacheFile(locator.stableArtworkCacheHash())?.let { (legacy, bytes) ->
                 return PreparedArtwork(legacy.path, bytes, sourcePath = legacy.path)
             }
@@ -81,6 +91,24 @@ private class AndroidArtworkCacheBackend(
         }
         val (remote, bytes) = readRemoteArtworkPayload(targets) ?: return null
         return PreparedArtwork(remote.value, bytes, remoteTarget = remote)
+    }
+
+    private fun readMediaStoreCover(locator: String): ByteArray? {
+        val content = resolver ?: return null
+        val uri = Uri.parse(locator)
+        return runCatching {
+            if (Build.VERSION.SDK_INT >= 29) {
+                val bitmap = content.loadThumbnail(uri, Size(1024, 1024), null)
+                try {
+                    val bytes = ByteArrayOutputStream()
+                    if (bitmap.compress(Bitmap.CompressFormat.JPEG, 94, bytes)) bytes.toByteArray() else null
+                } finally {
+                    bitmap.recycle()
+                }
+            } else {
+                content.openInputStream(uri)?.use { it.readBytes() }
+            }
+        }.getOrNull()
     }
 
     override suspend fun commit(cacheKey: String, artwork: PreparedArtwork, replaceExisting: Boolean): ArtworkCacheCommit? {

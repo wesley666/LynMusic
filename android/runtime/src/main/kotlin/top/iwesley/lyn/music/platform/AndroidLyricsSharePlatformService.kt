@@ -376,7 +376,8 @@ class AndroidLyricsSharePlatformService(
     }
 
     private fun shouldCacheLyricsShareArtwork(normalizedLocator: String): Boolean {
-        return parseSubsonicCompatibleCoverLocator(normalizedLocator) != null ||
+        return normalizedLocator.startsWith("content://media/") ||
+            parseSubsonicCompatibleCoverLocator(normalizedLocator) != null ||
             parseEmbyCoverLocator(normalizedLocator) != null ||
             parseFnMusicCoverLocator(normalizedLocator) != null ||
             normalizedLocator.startsWith("http://", ignoreCase = true) ||

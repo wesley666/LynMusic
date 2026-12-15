@@ -25,6 +25,7 @@ const val SYSTEM_LIKED_PLAYLIST_ID = "system-liked"
 
 enum class ImportSourceType {
     LOCAL_FOLDER,
+    MEDIA_STORE,
     SAMBA,
     WEBDAV,
     NAVIDROME,
@@ -588,6 +589,7 @@ data class PlatformCapabilities(
     val supportsMacOsWindowCloseBehavior: Boolean = false,
     val supportsCustomDataLocation: Boolean = false,
     val supportsPlaybackProgressFlowerParticles: Boolean = true,
+    val supportsMediaStoreImport: Boolean = false,
 )
 
 data class PlatformDescriptor(
@@ -596,6 +598,7 @@ data class PlatformDescriptor(
 )
 
 interface ImportSourceGateway {
+    suspend fun requestMediaStorePermission(): Boolean = false
     suspend fun pickLocalFolder(): LocalFolderSelection?
     suspend fun pickLocalFolder(mode: LocalFolderPickerMode): LocalFolderSelection? {
         return pickLocalFolder()

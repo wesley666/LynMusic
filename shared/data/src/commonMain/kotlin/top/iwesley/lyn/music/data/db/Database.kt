@@ -385,6 +385,9 @@ interface TrackDao {
     @Query("DELETE FROM track WHERE sourceId = :sourceId")
     suspend fun deleteBySourceId(sourceId: String)
 
+    @Query("DELETE FROM track WHERE sourceId = :sourceId AND id IN (:trackIds)")
+    suspend fun deleteBySourceAndIds(sourceId: String, trackIds: List<String>)
+
     @Query("SELECT COUNT(*) FROM track")
     suspend fun count(): Int
 

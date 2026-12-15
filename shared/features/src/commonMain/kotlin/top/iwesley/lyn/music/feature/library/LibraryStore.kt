@@ -261,7 +261,8 @@ fun isTrackAvailableOffline(
     sourceTypesById: Map<String, ImportSourceType>,
     offlineDownloadsByTrackId: Map<String, OfflineDownload>,
 ): Boolean {
-    if (sourceTypesById[track.sourceId] == ImportSourceType.LOCAL_FOLDER) return true
+    val type = sourceTypesById[track.sourceId]
+    if (type == ImportSourceType.LOCAL_FOLDER || type == ImportSourceType.MEDIA_STORE) return true
     val download = offlineDownloadsByTrackId[track.id] ?: return false
     return download.status == OfflineDownloadStatus.Completed && download.hasLocalFileReference
 }

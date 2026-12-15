@@ -14,6 +14,20 @@ import top.iwesley.lyn.music.testing.assertLocalizedEquals
 
 class LibrarySourceFilterTest : UiResourceTest() {
     @Test
+    fun `system audio has its own source option and works offline without a download`() = runTest {
+        val system = source("mediastore", ImportSourceType.MEDIA_STORE, "mediastore")
+        val options = buildLibrarySourceFilterOptions(listOf(system, source("other", ImportSourceType.LOCAL_FOLDER, "A")))
+        val option = options.single { it.filter == LibrarySourceFilter.Source(system.id) }
+        assertLocalizedEquals("系统音乐库", option.label)
+        val track = Track("song", system.id, "Song", mediaLocator = "content://media/external/audio/media/12", relativePath = "song.mp3")
+        val types = mapOf(system.id to system.type)
+        assertTrue(matchesLibrarySourceFilter(track, option.filter, types, emptyMap()))
+        assertFalse(matchesLibrarySourceFilter(track, LibrarySourceFilter.LOCAL_FOLDER, types, emptyMap()))
+        assertTrue(isTrackAvailableOffline(track, types, emptyMap()))
+        assertFalse(top.iwesley.lyn.music.core.model.supportsOfflineDownload(track))
+    }
+
+    @Test
     fun `options keep protocol order and individual sources in repository order`() = runTest {
         val sources = listOf(
             source("dav-2", ImportSourceType.WEBDAV, "公司"),

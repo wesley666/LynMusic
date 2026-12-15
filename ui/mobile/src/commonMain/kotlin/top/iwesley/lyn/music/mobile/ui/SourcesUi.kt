@@ -1,5 +1,7 @@
 package top.iwesley.lyn.music.mobile.ui
 
+import androidx.compose.material.icons.rounded.LibraryMusic
+
 import top.iwesley.lyn.music.*
 
 import top.iwesley.lyn.music.resources.*
@@ -122,6 +124,9 @@ internal fun SourcesTab(
                 onImportIntent(ImportIntent.ImportLocalFolder)
             }
         }
+    }
+    state.mediaStoreEditor?.let { editor ->
+        MediaStoreEditorDialog(editor, onImportIntent)
     }
     state.editingSource?.let { editingSource ->
         val editingSourceStatus = state.sources.firstOrNull { it.source.id == editingSource.sourceId }
@@ -290,14 +295,15 @@ internal fun SourcesTab(
                     }
                     AddSourceTypeMenu(
                         expanded = showAddSourceMenu,
+                        hasMediaStore = state.sources.any { it.source.type == ImportSourceType.MEDIA_STORE },
                         capabilities = state.capabilities,
                         onDismiss = { showAddSourceMenu = false },
                         onSelect = { type ->
                             showAddSourceMenu = false
-                            if (type == ImportSourceType.LOCAL_FOLDER) {
-                                startLocalFolderImport()
-                            } else {
-                                onImportIntent(ImportIntent.OpenRemoteSourceCreator(type))
+                            when (type) {
+                                ImportSourceType.LOCAL_FOLDER -> startLocalFolderImport()
+                                ImportSourceType.MEDIA_STORE -> onImportIntent(ImportIntent.AddMediaStore)
+                                else -> onImportIntent(ImportIntent.OpenRemoteSourceCreator(type))
                             }
                         },
                     )
@@ -314,7 +320,9 @@ internal fun SourcesTab(
                         state = source,
                         enabled = !state.isWorking,
                         compact = compact,
-                        onEdit = if (source.source.type == ImportSourceType.LOCAL_FOLDER) {
+                        onEdit = if (source.source.type == ImportSourceType.MEDIA_STORE) {
+                            { onImportIntent(ImportIntent.EditMediaStore) }
+                        } else if (source.source.type == ImportSourceType.LOCAL_FOLDER) {
                             if (state.capabilities.supportsLocalFolderReauthorization) {
                                 { onImportIntent(ImportIntent.ReauthorizeLocalFolder(source.source.id)) }
                             } else {
@@ -414,6 +422,7 @@ internal fun resolveLocalFolderImportClickAction(platform: PlatformDescriptor): 
 @Composable
 private fun AddSourceTypeMenu(
     expanded: Boolean,
+    hasMediaStore: Boolean,
     capabilities: PlatformCapabilities,
     onDismiss: () -> Unit,
     onSelect: (ImportSourceType) -> Unit,
@@ -424,11 +433,18 @@ private fun AddSourceTypeMenu(
         containerColor = mainShellColors.navContainer,
     ) {
         ADD_SOURCE_MENU_TYPES.forEach { type ->
+            if (type == ImportSourceType.MEDIA_STORE && (!capabilities.supportsMediaStoreImport || hasMediaStore)) {
+                return@forEach
+            }
             DropdownMenuItem(
                 text = { Text(addSourceTypeLabel(type)) },
                 leadingIcon = {
                     Icon(
-                        imageVector = if (type == ImportSourceType.LOCAL_FOLDER) Icons.Rounded.FolderOpen else Icons.Rounded.CloudSync,
+                        imageVector = when (type) {
+                            ImportSourceType.LOCAL_FOLDER -> Icons.Rounded.FolderOpen
+                            ImportSourceType.MEDIA_STORE -> Icons.Rounded.LibraryMusic
+                            else -> Icons.Rounded.CloudSync
+                        },
                         contentDescription = null,
                     )
                 },
@@ -441,6 +457,7 @@ private fun AddSourceTypeMenu(
 
 private val ADD_SOURCE_MENU_TYPES = listOf(
     ImportSourceType.LOCAL_FOLDER,
+    ImportSourceType.MEDIA_STORE,
     ImportSourceType.NAVIDROME,
     ImportSourceType.SUBSONIC,
     ImportSourceType.EMBY,
@@ -452,6 +469,7 @@ private val ADD_SOURCE_MENU_TYPES = listOf(
 /** Samba stays selectable everywhere: platforms without in-app SMB show a system-mount hint in its form instead. */
 private fun PlatformCapabilities.supportsAddingSource(type: ImportSourceType): Boolean = when (type) {
     ImportSourceType.LOCAL_FOLDER -> supportsLocalFolderImport
+    ImportSourceType.MEDIA_STORE -> supportsMediaStoreImport
     ImportSourceType.SAMBA -> true
     ImportSourceType.WEBDAV -> supportsWebDavImport
     ImportSourceType.NAVIDROME -> supportsNavidromeImport
@@ -463,6 +481,7 @@ private fun PlatformCapabilities.supportsAddingSource(type: ImportSourceType): B
 @Composable
 internal fun addSourceTypeLabel(type: ImportSourceType): String = when (type) {
     ImportSourceType.LOCAL_FOLDER -> uiString(Res.string.source_local_folder_label)
+    ImportSourceType.MEDIA_STORE -> uiString(Res.string.media_store_title)
     ImportSourceType.SAMBA -> "Samba / SMB"
     ImportSourceType.WEBDAV -> "WebDAV"
     ImportSourceType.NAVIDROME -> "Navidrome"

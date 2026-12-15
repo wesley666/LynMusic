@@ -30,7 +30,7 @@ fun buildLibrarySourceFilterOptions(sources: List<ImportSource> = emptyList()): 
                 add(
                     LibrarySourceFilterOption(
                         filter = LibrarySourceFilter.Source(source.id),
-                        label = UiText.Joined(
+                        label = if (type == ImportSourceType.MEDIA_STORE) type.filterLabel() else UiText.Joined(
                             listOf(type.filterLabel(), UiText.Raw(source.label.trim().ifBlank { source.id })),
                         ),
                     ),
@@ -82,6 +82,7 @@ fun decodeLibrarySourceFilter(value: String?): LibrarySourceFilter = when {
 
 private fun ImportSourceType.filterLabel(): UiText = when (this) {
     ImportSourceType.LOCAL_FOLDER -> uiText(Res.string.source_local_folder_label)
+    ImportSourceType.MEDIA_STORE -> uiText(Res.string.media_store_title)
     ImportSourceType.SAMBA -> UiText.Raw("Samba")
     ImportSourceType.WEBDAV -> UiText.Raw("WebDAV")
     ImportSourceType.NAVIDROME -> UiText.Raw("Navidrome")

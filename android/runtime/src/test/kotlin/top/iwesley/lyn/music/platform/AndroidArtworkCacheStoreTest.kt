@@ -42,6 +42,24 @@ class AndroidArtworkCacheStoreTest {
     }
 
     @Test
+    fun `unavailable media thumbnails cannot reuse an old URI cache entry`() = runBlocking {
+        val directory = Files.createTempDirectory("lynmusic-media-art").toFile()
+        try {
+            val store = SharedAndroidArtworkCacheStore.get(directory)
+            val uri = "content://media/external/audio/media/88"
+            val old = File(directory, "old.png").apply { writeBytes(completePngPayload()) }
+            assertNotNull(store.cache(old.absolutePath, uri))
+            assertTrue(store.hasCached(uri))
+            val versioned = "mediastore-art:1:a:$uri:2:4096"
+            kotlin.test.assertNull(store.cache(uri, versioned))
+            kotlin.test.assertFalse(store.hasCached(versioned))
+        } finally {
+            SharedAndroidArtworkCacheStore.resetForTesting()
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
     fun `shared artwork cache store reuses process instance`() {
         val cacheDirectory = Files.createTempDirectory("lynmusic-android-artwork-cache").toFile()
         try {

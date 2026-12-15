@@ -42,6 +42,10 @@ fun parseLegacyIosArtworkCacheFileName(locator: String?): String? {
 }
 
 fun trackArtworkCacheKey(track: Track): String? {
+    if (track.sourceId == MEDIA_STORE_SOURCE_ID) {
+        val locator = normalizedArtworkCacheLocator(track.artworkLocator).orEmpty()
+        return "mediastore-art:${track.id.length}:${track.id}:$locator:${track.modifiedAt}:${track.sizeBytes}"
+    }
     return albumArtworkCacheKey(
         sourceId = track.sourceId,
         albumId = track.albumId,

@@ -411,7 +411,7 @@ fun RemoteSourceCreatorDialog(
                 ImportSourceType.SUBSONIC -> ImportIntent.TestSubsonicSource
                 ImportSourceType.EMBY -> ImportIntent.TestEmbySource
                 ImportSourceType.FN_MUSIC -> ImportIntent.TestFnMusicSource
-                ImportSourceType.LOCAL_FOLDER -> null
+                ImportSourceType.LOCAL_FOLDER, ImportSourceType.MEDIA_STORE -> null
             }?.let(onIntent)
         },
         onPrimary = {
@@ -422,7 +422,7 @@ fun RemoteSourceCreatorDialog(
                 ImportSourceType.SUBSONIC -> ImportIntent.AddSubsonicSource
                 ImportSourceType.EMBY -> ImportIntent.AddEmbySource
                 ImportSourceType.FN_MUSIC -> ImportIntent.AddFnMusicSource
-                ImportSourceType.LOCAL_FOLDER -> null
+                ImportSourceType.LOCAL_FOLDER, ImportSourceType.MEDIA_STORE -> null
             }?.let(onIntent)
         },
     ) {
@@ -759,7 +759,7 @@ fun RemoteSourceCreatorDialog(
                 }
             }
 
-            ImportSourceType.LOCAL_FOLDER -> Unit
+            ImportSourceType.LOCAL_FOLDER, ImportSourceType.MEDIA_STORE -> Unit
         }
     }
 }
@@ -790,7 +790,7 @@ fun RemoteSourceEditorDialog(
             ImportSourceType.SUBSONIC -> uiString(Res.string.source_edit_subsonic_title)
             ImportSourceType.EMBY -> uiString(Res.string.source_edit_emby_title)
             ImportSourceType.FN_MUSIC -> uiString(Res.string.source_edit_fn_music_title)
-            ImportSourceType.LOCAL_FOLDER -> uiString(Res.string.source_edit_title)
+            ImportSourceType.LOCAL_FOLDER, ImportSourceType.MEDIA_STORE -> uiString(Res.string.source_edit_title)
         },
         subtitle = remoteSourceEditorTrackCountLabel(
             indexMode = sourceIndexMode,
@@ -896,7 +896,7 @@ fun RemoteSourceEditorDialog(
                 onClearAccessCodeChange = { onIntent(ImportIntent.RemoteSourceFnMusicClearAccessCodeChanged(it)) },
             )
 
-            ImportSourceType.LOCAL_FOLDER -> Unit
+            ImportSourceType.LOCAL_FOLDER, ImportSourceType.MEDIA_STORE -> Unit
         }
         if (state.type == ImportSourceType.SUBSONIC) {
             SubsonicAuthModeSelector(

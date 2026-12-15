@@ -442,6 +442,7 @@ private fun shouldUseInitialArtworkTarget(
     if (parseEmbyCoverLocator(normalizedLocator) != null) return false
     if (parseFnMusicCoverLocator(normalizedLocator) != null) return false
     if (isIosArtworkCacheBackedLocator(normalizedLocator)) return false
+    if (normalizedLocator.startsWith("content://media/")) return false
     if (!cacheRemote) return true
     return !normalizedLocator.startsWith("http://", ignoreCase = true) &&
         !normalizedLocator.startsWith("https://", ignoreCase = true)

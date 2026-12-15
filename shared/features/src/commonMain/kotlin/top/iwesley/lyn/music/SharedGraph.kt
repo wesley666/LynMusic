@@ -1,5 +1,7 @@
 package top.iwesley.lyn.music
 
+import top.iwesley.lyn.music.data.repository.MediaStoreIndex
+
 import top.iwesley.lyn.music.core.model.ArtworkWritePolicy
 import top.iwesley.lyn.music.core.model.ArtworkCacheResult
 
@@ -129,6 +131,7 @@ data class SharedRuntimeServices(
     val secureCredentialStore: SecureCredentialStore,
     val sambaCachePreferencesStore: SambaCachePreferencesStore,
     val themePreferencesStore: ThemePreferencesStore,
+    val mediaStoreIndex: MediaStoreIndex? = null,
     val appDisplayPreferencesStore: AppDisplayPreferencesStore = UnsupportedAppDisplayPreferencesStore,
     val compactPlayerLyricsPreferencesStore: CompactPlayerLyricsPreferencesStore =
         UnsupportedCompactPlayerLyricsPreferencesStore,
@@ -230,6 +233,7 @@ fun buildSharedGraph(
     val importSourceRepository = RoomImportSourceRepository(
         database = database,
         gateway = runtimeServices.importSourceGateway,
+        mediaStore = runtimeServices.mediaStoreIndex,
         secureCredentialStore = runtimeServices.secureCredentialStore,
         offlineDownloadGateway = runtimeServices.offlineDownloadGateway,
         addressSelector = runtimeServices.remoteSourceAddressSelector,

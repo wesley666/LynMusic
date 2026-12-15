@@ -19,7 +19,8 @@ internal actual suspend fun resolveLynArtworkTarget(
     artworkCacheStore: ArtworkCacheStore,
 ): LynResolvedArtworkTarget? = withContext(Dispatchers.IO) {
     val normalized = normalizedArtworkCacheLocator(locator) ?: return@withContext null
-    val cachedTarget = if (cacheRemote) {
+    val systemCover = normalized.startsWith("content://media/")
+    val cachedTarget = if (cacheRemote || systemCover) {
         runCatching { artworkCacheStore.cache(normalized, cacheKey ?: normalized)?.locator }
             .onFailure { if (it is CancellationException) throw it }
             .getOrNull()
@@ -30,6 +31,7 @@ internal actual suspend fun resolveLynArtworkTarget(
         null
     }
     // Runs inside a composition's produceState: a failing resolver must cost the image, never crash the app.
+    if (systemCover && cachedTarget == null) return@withContext null
     val target = cachedTarget
         ?: runCatching { resolveArtworkCacheTarget(normalized) }
             .onFailure { if (it is CancellationException) throw it }

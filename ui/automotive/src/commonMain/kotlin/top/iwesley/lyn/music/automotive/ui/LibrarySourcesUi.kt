@@ -2319,6 +2319,9 @@ internal fun SourcesTab(
             }
         }
     }
+    state.mediaStoreEditor?.let { editor ->
+        MediaStoreEditorDialog(editor, onImportIntent)
+    }
     state.editingSource?.let { editingSource ->
         val editingSourceStatus = state.sources.firstOrNull { it.source.id == editingSource.sourceId }
         val editingScanProgress = state.scanProgress?.takeIf {
@@ -2486,14 +2489,15 @@ internal fun SourcesTab(
                     }
                     AddSourceTypeMenu(
                         expanded = showAddSourceMenu,
+                        hasMediaStore = state.sources.any { it.source.type == ImportSourceType.MEDIA_STORE },
                         capabilities = state.capabilities,
                         onDismiss = { showAddSourceMenu = false },
                         onSelect = { type ->
                             showAddSourceMenu = false
-                            if (type == ImportSourceType.LOCAL_FOLDER) {
-                                startLocalFolderImport()
-                            } else {
-                                onImportIntent(ImportIntent.OpenRemoteSourceCreator(type))
+                            when (type) {
+                                ImportSourceType.LOCAL_FOLDER -> startLocalFolderImport()
+                                ImportSourceType.MEDIA_STORE -> onImportIntent(ImportIntent.AddMediaStore)
+                                else -> onImportIntent(ImportIntent.OpenRemoteSourceCreator(type))
                             }
                         },
                     )
@@ -2510,7 +2514,9 @@ internal fun SourcesTab(
                         state = source,
                         enabled = !state.isWorking,
                         compact = compact,
-                        onEdit = if (source.source.type == ImportSourceType.LOCAL_FOLDER) {
+                        onEdit = if (source.source.type == ImportSourceType.MEDIA_STORE) {
+                            { onImportIntent(ImportIntent.EditMediaStore) }
+                        } else if (source.source.type == ImportSourceType.LOCAL_FOLDER) {
                             if (state.capabilities.supportsLocalFolderReauthorization) {
                                 { onImportIntent(ImportIntent.ReauthorizeLocalFolder(source.source.id)) }
                             } else {
@@ -2916,6 +2922,7 @@ internal fun PlatformDescriptor.supportsLocalFolderPickerModeChoice(): Boolean {
 @Composable
 private fun AddSourceTypeMenu(
     expanded: Boolean,
+    hasMediaStore: Boolean,
     capabilities: PlatformCapabilities,
     onDismiss: () -> Unit,
     onSelect: (ImportSourceType) -> Unit,
@@ -2926,11 +2933,18 @@ private fun AddSourceTypeMenu(
         containerColor = mainShellColors.navContainer,
     ) {
         ADD_SOURCE_MENU_TYPES.forEach { type ->
+            if (type == ImportSourceType.MEDIA_STORE && (!capabilities.supportsMediaStoreImport || hasMediaStore)) {
+                return@forEach
+            }
             DropdownMenuItem(
                 text = { Text(addSourceTypeLabel(type)) },
                 leadingIcon = {
                     Icon(
-                        imageVector = if (type == ImportSourceType.LOCAL_FOLDER) Icons.Rounded.FolderOpen else Icons.Rounded.CloudSync,
+                        imageVector = when (type) {
+                            ImportSourceType.LOCAL_FOLDER -> Icons.Rounded.FolderOpen
+                            ImportSourceType.MEDIA_STORE -> Icons.Rounded.LibraryMusic
+                            else -> Icons.Rounded.CloudSync
+                        },
                         contentDescription = null,
                     )
                 },
@@ -2943,6 +2957,7 @@ private fun AddSourceTypeMenu(
 
 private val ADD_SOURCE_MENU_TYPES = listOf(
     ImportSourceType.LOCAL_FOLDER,
+    ImportSourceType.MEDIA_STORE,
     ImportSourceType.NAVIDROME,
     ImportSourceType.SUBSONIC,
     ImportSourceType.EMBY,
@@ -2954,6 +2969,7 @@ private val ADD_SOURCE_MENU_TYPES = listOf(
 /** Samba stays selectable everywhere: platforms without in-app SMB show a system-mount hint in its form instead. */
 private fun PlatformCapabilities.supportsAddingSource(type: ImportSourceType): Boolean = when (type) {
     ImportSourceType.LOCAL_FOLDER -> supportsLocalFolderImport
+    ImportSourceType.MEDIA_STORE -> supportsMediaStoreImport
     ImportSourceType.SAMBA -> true
     ImportSourceType.WEBDAV -> supportsWebDavImport
     ImportSourceType.NAVIDROME -> supportsNavidromeImport
@@ -2965,6 +2981,7 @@ private fun PlatformCapabilities.supportsAddingSource(type: ImportSourceType): B
 @Composable
 private fun addSourceTypeLabel(type: ImportSourceType): String = when (type) {
     ImportSourceType.LOCAL_FOLDER -> uiString(Res.string.source_local_folder_label)
+    ImportSourceType.MEDIA_STORE -> uiString(Res.string.media_store_title)
     ImportSourceType.SAMBA -> "Samba / SMB"
     ImportSourceType.WEBDAV -> "WebDAV"
     ImportSourceType.NAVIDROME -> "Navidrome"
@@ -3009,7 +3026,7 @@ private fun RemoteSourceCreatorDialog(
                 ImportSourceType.SUBSONIC -> ImportIntent.TestSubsonicSource
                 ImportSourceType.EMBY -> ImportIntent.TestEmbySource
                 ImportSourceType.FN_MUSIC -> ImportIntent.TestFnMusicSource
-                ImportSourceType.LOCAL_FOLDER -> null
+                ImportSourceType.LOCAL_FOLDER, ImportSourceType.MEDIA_STORE -> null
             }?.let(onIntent)
         },
         onPrimary = {
@@ -3020,7 +3037,7 @@ private fun RemoteSourceCreatorDialog(
                 ImportSourceType.SUBSONIC -> ImportIntent.AddSubsonicSource
                 ImportSourceType.EMBY -> ImportIntent.AddEmbySource
                 ImportSourceType.FN_MUSIC -> ImportIntent.AddFnMusicSource
-                ImportSourceType.LOCAL_FOLDER -> null
+                ImportSourceType.LOCAL_FOLDER, ImportSourceType.MEDIA_STORE -> null
             }?.let(onIntent)
         },
     ) {
@@ -3357,7 +3374,7 @@ private fun RemoteSourceCreatorDialog(
                 }
             }
 
-            ImportSourceType.LOCAL_FOLDER -> Unit
+            ImportSourceType.LOCAL_FOLDER, ImportSourceType.MEDIA_STORE -> Unit
         }
     }
 }
@@ -3388,7 +3405,7 @@ private fun RemoteSourceEditorDialog(
             ImportSourceType.SUBSONIC -> uiString(Res.string.source_edit_subsonic_title)
             ImportSourceType.EMBY -> uiString(Res.string.source_edit_emby_title)
             ImportSourceType.FN_MUSIC -> uiString(Res.string.source_edit_fn_music_title)
-            ImportSourceType.LOCAL_FOLDER -> uiString(Res.string.source_edit_title)
+            ImportSourceType.LOCAL_FOLDER, ImportSourceType.MEDIA_STORE -> uiString(Res.string.source_edit_title)
         },
         subtitle = remoteSourceEditorTrackCountLabel(
             indexMode = sourceIndexMode,
@@ -3494,7 +3511,7 @@ private fun RemoteSourceEditorDialog(
                 onClearAccessCodeChange = { onIntent(ImportIntent.RemoteSourceFnMusicClearAccessCodeChanged(it)) },
             )
 
-            ImportSourceType.LOCAL_FOLDER -> Unit
+            ImportSourceType.LOCAL_FOLDER, ImportSourceType.MEDIA_STORE -> Unit
         }
         if (state.type == ImportSourceType.SUBSONIC) {
             SubsonicAuthModeSelector(

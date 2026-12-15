@@ -1012,7 +1012,7 @@ private fun TvRemoteSourceCreatorDialog(
                             focusChain = focusChain,
                         )
 
-                        ImportSourceType.LOCAL_FOLDER -> Unit
+                        ImportSourceType.LOCAL_FOLDER, ImportSourceType.MEDIA_STORE -> Unit
                     }
                     state.remoteFolderTree?.let { tree ->
                         TvRemoteFolderTree(
@@ -1053,7 +1053,7 @@ private fun TvRemoteSourceCreatorDialog(
                                 ImportSourceType.SUBSONIC -> onIntent(ImportIntent.TestSubsonicSource)
                                 ImportSourceType.EMBY -> onIntent(ImportIntent.TestEmbySource)
                                 ImportSourceType.FN_MUSIC -> onIntent(ImportIntent.TestFnMusicSource)
-                                ImportSourceType.LOCAL_FOLDER -> Unit
+                                ImportSourceType.LOCAL_FOLDER, ImportSourceType.MEDIA_STORE -> Unit
                             }
                         },
                         enabled = !state.isWorking,
@@ -1078,7 +1078,7 @@ private fun TvRemoteSourceCreatorDialog(
                                 ImportSourceType.SUBSONIC -> onIntent(ImportIntent.AddSubsonicSource)
                                 ImportSourceType.EMBY -> onIntent(ImportIntent.AddEmbySource)
                                 ImportSourceType.FN_MUSIC -> onIntent(ImportIntent.AddFnMusicSource)
-                                ImportSourceType.LOCAL_FOLDER -> Unit
+                                ImportSourceType.LOCAL_FOLDER, ImportSourceType.MEDIA_STORE -> Unit
                             }
                         },
                         enabled = !state.isWorking && state.remoteFolderTree?.selected?.isNotEmpty() != false,
@@ -1149,7 +1149,7 @@ internal fun remoteSourceDialogFocusRows(
             buttons,
         )
 
-        ImportSourceType.LOCAL_FOLDER -> emptyList()
+        ImportSourceType.LOCAL_FOLDER, ImportSourceType.MEDIA_STORE -> emptyList()
     }
 }
 
@@ -1966,7 +1966,7 @@ private fun TvRemoteSourceEditorDialog(
                             focusChain = focusChain,
                         )
 
-                        ImportSourceType.LOCAL_FOLDER -> Unit
+                        ImportSourceType.LOCAL_FOLDER, ImportSourceType.MEDIA_STORE -> Unit
                     }
                     if (editor.type == ImportSourceType.SUBSONIC) {
                         TvSettingsSwitchRow(
@@ -3230,6 +3230,7 @@ private fun ImportScanOperation.sourceIdOrNull(): String? {
 @Composable
 private fun sourceTypeTitle(type: ImportSourceType): String {
     return when (type) {
+        ImportSourceType.MEDIA_STORE -> uiString(Res.string.media_store_title)
         ImportSourceType.LOCAL_FOLDER -> uiString(Res.string.source_local_folder_label)
         ImportSourceType.SAMBA -> "Samba"
         ImportSourceType.WEBDAV -> "WebDAV"
@@ -3242,7 +3243,7 @@ private fun sourceTypeTitle(type: ImportSourceType): String {
 
 private fun sourceTypeIcon(type: ImportSourceType): ImageVector {
     return when (type) {
-        ImportSourceType.LOCAL_FOLDER -> Icons.Rounded.Folder
+        ImportSourceType.LOCAL_FOLDER, ImportSourceType.MEDIA_STORE -> Icons.Rounded.Folder
         ImportSourceType.SAMBA,
         ImportSourceType.WEBDAV,
         ImportSourceType.NAVIDROME,
@@ -3255,7 +3256,7 @@ private fun sourceTypeIcon(type: ImportSourceType): ImageVector {
 @Composable
 private fun sourceDisplayReference(source: ImportSource): String {
     return when (source.type) {
-        ImportSourceType.LOCAL_FOLDER -> source.rootReference
+        ImportSourceType.LOCAL_FOLDER, ImportSourceType.MEDIA_STORE -> source.rootReference
         ImportSourceType.SAMBA,
         ImportSourceType.WEBDAV,
         -> source.folderSourceEndpointText().displayText()

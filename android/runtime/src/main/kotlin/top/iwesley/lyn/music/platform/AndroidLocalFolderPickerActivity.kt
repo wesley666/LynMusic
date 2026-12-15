@@ -140,14 +140,14 @@ class AndroidLocalFolderPickerActivity : ComponentActivity() {
     }
 }
 
-internal fun Context.observeStorageChanges(refresh: () -> Unit): () -> Unit {
+internal fun Context.observeStorageChanges(debounceMs: Long = 300L, refresh: () -> Unit): () -> Unit {
     val handler = Handler(mainLooper)
     val pending = Runnable { refresh() }
     var active = true
     fun onChange() {
         if (!active) return
         handler.removeCallbacks(pending)
-        handler.postDelayed(pending, 300L)
+        handler.postDelayed(pending, debounceMs)
     }
     val manager = getSystemService(StorageManager::class.java)
     val unregister = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && manager != null) {

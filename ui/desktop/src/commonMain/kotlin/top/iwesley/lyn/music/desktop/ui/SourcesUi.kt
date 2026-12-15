@@ -451,6 +451,7 @@ private val ADD_SOURCE_MENU_TYPES = listOf(
 
 /** Samba stays selectable everywhere: platforms without in-app SMB show a system-mount hint in its form instead. */
 private fun PlatformCapabilities.supportsAddingSource(type: ImportSourceType): Boolean = when (type) {
+    ImportSourceType.MEDIA_STORE -> false
     ImportSourceType.LOCAL_FOLDER -> supportsLocalFolderImport
     ImportSourceType.SAMBA -> true
     ImportSourceType.WEBDAV -> supportsWebDavImport
@@ -462,6 +463,7 @@ private fun PlatformCapabilities.supportsAddingSource(type: ImportSourceType): B
 
 @Composable
 internal fun addSourceTypeLabel(type: ImportSourceType): String = when (type) {
+    ImportSourceType.MEDIA_STORE -> uiString(Res.string.media_store_title)
     ImportSourceType.LOCAL_FOLDER -> uiString(Res.string.source_local_folder_label)
     ImportSourceType.SAMBA -> "Samba / SMB"
     ImportSourceType.WEBDAV -> "WebDAV"

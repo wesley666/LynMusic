@@ -125,7 +125,7 @@ private fun shouldSkipBatchDownloadEstimate(
     sourceType: ImportSourceType?,
     quality: NavidromeAudioQuality,
 ): Boolean {
-    if (sourceType == null || sourceType == ImportSourceType.LOCAL_FOLDER) return true
+    if (sourceType == null || sourceType == ImportSourceType.LOCAL_FOLDER || sourceType == ImportSourceType.MEDIA_STORE) return true
     if (download?.status != OfflineDownloadStatus.Completed || !download.hasLocalFileReference) {
         return false
     }

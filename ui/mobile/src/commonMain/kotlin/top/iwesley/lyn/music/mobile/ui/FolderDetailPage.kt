@@ -1,5 +1,8 @@
 package top.iwesley.lyn.music.mobile.ui
 
+import top.iwesley.lyn.music.core.model.MEDIA_STORE_SOURCE_ID
+import top.iwesley.lyn.music.core.model.mediaStoreDisplayPath
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -62,9 +65,13 @@ internal fun FolderDetailPage(
     val source = importState.sources.firstOrNull { it.source.id == sourceId }?.source
     val unavailable = !state.isLoadingContent && (sourceId !in state.sourceLabelsById ||
         source?.let { !it.enabled || it.indexMode == ImportSourceIndexMode.ONLINE } == true)
-    val title = folder?.name ?: route.title.orEmpty()
-    val sourceLabel = state.sourceLabelsById[sourceId] ?: source?.label ?: sourceId
-    val path = if (key.path.isEmpty()) sourceLabel else "$sourceLabel / ${key.path.replace("/", " / ")}"
+    val title = folder?.displayFolderName() ?: route.title.orEmpty()
+    val sourceLabel = if (sourceId == MEDIA_STORE_SOURCE_ID) uiString(Res.string.media_store_title)
+        else state.sourceLabelsById[sourceId] ?: source?.label ?: sourceId
+    val displayPath = if (sourceId == MEDIA_STORE_SOURCE_ID) {
+        mediaStoreDisplayPath(key.path, uiString(Res.string.folder_picker_internal_storage))
+    } else key.path
+    val path = if (displayPath.isEmpty()) sourceLabel else "$sourceLabel / ${displayPath.replace("/", " / ")}"
     val generation = navigation.generation
     fun back() = navigation.pop(route.entryId, generation)
     fun open(child: LibraryFolderNode) {
@@ -174,6 +181,13 @@ internal fun FolderGroupedRow(index: Int, count: Int, contentModifier: Modifier 
 }
 
 @Composable
+private fun LibraryFolderNode.displayFolderName(): String = when {
+    sourceId != MEDIA_STORE_SOURCE_ID || '/' in path -> name
+    path.isEmpty() -> uiString(Res.string.media_store_title)
+    else -> mediaStoreDisplayPath(path, uiString(Res.string.folder_picker_internal_storage))
+}
+
+@Composable
 internal fun LibraryFolderRow(folder: LibraryFolderNode, showDivider: Boolean, onClick: () -> Unit) {
     Column(Modifier.fillMaxWidth()) {
         Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).clickable(onClick = onClick)
@@ -181,7 +195,7 @@ internal fun LibraryFolderRow(folder: LibraryFolderNode, showDivider: Boolean, o
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             Icon(Icons.Rounded.FolderOpen, null, Modifier.size(28.dp), tint = MaterialTheme.colorScheme.primary)
             Column(Modifier.weight(1f)) {
-                Text(folder.name, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                Text(folder.displayFolderName(), maxLines = 2, overflow = TextOverflow.Ellipsis,
                     style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
                 Text(libraryFolderSummaryLabel(folder), color = MaterialTheme.colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.bodySmall)

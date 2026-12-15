@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="media_store_title">系統音樂庫</string>
+    <string name="media_store_info">自動同步 Android 已收錄的內部及外部儲存裝置中的音訊。</string>
+    <string name="media_store_permission">需要音訊讀取權限，請點選重新掃描授權，或前往系統設定開啟。</string>
+    <string name="media_store_denied">請允許讀取音訊後再加入系統音樂庫。</string>
+    <string name="media_store_query_failed">無法讀取系統音樂庫，請稍後重試。</string>
+    <string name="media_store_minimum_size">最小檔案大小</string>
+    <string name="media_store_no_limit">不限制</string>
+    <string name="media_store_exclusions">排除資料夾</string>
+    <string name="media_store_exclusion_hint">勾選要排除的資料夾，子資料夾也會被排除。</string>
+    <string name="media_store_empty_folders">暫無音訊資料夾</string>
+    <string name="media_store_synced">系統音樂庫同步完成。</string>
+    <string name="media_store_size_kb">%1$d KB</string>
+    <string name="media_store_size_mb">%1$d MB</string>
+</resources>

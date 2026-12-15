@@ -1,5 +1,9 @@
 package top.iwesley.lyn.music.feature.importing
 
+import top.iwesley.lyn.music.core.model.MEDIA_STORE_SOURCE_ID
+import top.iwesley.lyn.music.core.model.MediaStoreEditor
+import top.iwesley.lyn.music.core.model.MediaStoreFilter
+
 import top.iwesley.lyn.music.resources.*
 
 import top.iwesley.lyn.music.core.model.uiErrorDetail
@@ -85,6 +89,7 @@ sealed interface ImportScanOperation {
 data class ImportState(
     val capabilities: PlatformCapabilities,
     val sources: List<SourceWithStatus> = emptyList(),
+    val mediaStoreEditor: MediaStoreEditor? = null,
     val sambaLabel: String = "",
     val sambaServer: String = "",
     val sambaPort: String = "",
@@ -135,6 +140,10 @@ data class ImportState(
 )
 
 sealed interface ImportIntent {
+    data object AddMediaStore : ImportIntent
+    data object EditMediaStore : ImportIntent
+    data object DismissMediaStoreEditor : ImportIntent
+    data class SaveMediaStore(val filter: MediaStoreFilter) : ImportIntent
     data object ImportLocalFolder : ImportIntent
     data class ImportLocalFolderWithPickerMode(val mode: LocalFolderPickerMode) : ImportIntent
     data class ImportSelectedLocalFolder(val selection: LocalFolderSelection) : ImportIntent
@@ -240,6 +249,7 @@ class ImportStore(
                     val editorClosed = state.editingSource != null && editingSource == null
                     state.copy(
                         sources = sources,
+                        mediaStoreEditor = state.mediaStoreEditor?.takeIf { MEDIA_STORE_SOURCE_ID in sourceIds },
                         editingSource = editingSource,
                         remoteFolderTree = if (editorClosed) null else state.remoteFolderTree,
                         latestScanSummariesBySourceId = state.latestScanSummariesBySourceId.filterKeys { it in sourceIds },
@@ -251,6 +261,47 @@ class ImportStore(
 
     override suspend fun handleIntent(intent: ImportIntent) {
         when (intent) {
+            ImportIntent.AddMediaStore -> {
+                val index = repository.mediaStore ?: return
+                if (state.value.sources.any { it.source.id == MEDIA_STORE_SOURCE_ID }) return
+                runScanningImport(ImportScanOperation.RescanSource(MEDIA_STORE_SOURCE_ID)) { sink ->
+                    if (!repository.requestMediaStorePermission()) {
+                        setMessage(uiText(Res.string.media_store_denied))
+                        return@runScanningImport
+                    }
+                    runCatching { index.add(sink) }
+                        .onSuccess { setMessage(scanSuccessMessage(uiText(Res.string.media_store_synced), it)) }
+                        .onFailure { setMessage(it.uiErrorDetail()) }
+                }
+            }
+
+            ImportIntent.EditMediaStore -> {
+                val index = repository.mediaStore ?: return
+                runImport {
+                    if (!repository.requestMediaStorePermission()) {
+                        setMessage(uiText(Res.string.media_store_permission))
+                        return@runImport
+                    }
+                    runCatching { index.editor() }
+                        .onSuccess { editor -> updateState { it.copy(mediaStoreEditor = editor) } }
+                        .onFailure { setMessage(uiText(Res.string.media_store_query_failed)) }
+                }
+            }
+
+            ImportIntent.DismissMediaStoreEditor -> updateState { it.copy(mediaStoreEditor = null) }
+
+            is ImportIntent.SaveMediaStore -> {
+                val index = repository.mediaStore ?: return
+                updateState { it.copy(mediaStoreEditor = null) }
+                runScanningImport(ImportScanOperation.RescanSource(MEDIA_STORE_SOURCE_ID)) { sink ->
+                    runCatching { index.save(intent.filter, sink) }
+                        .onSuccess { summary ->
+                            if (summary != null) setMessage(scanSuccessMessage(uiText(Res.string.media_store_synced), summary))
+                        }
+                        .onFailure { setMessage(it.uiErrorDetail()) }
+                }
+            }
+
             ImportIntent.ImportLocalFolder -> {
                 importLocalFolder(LocalFolderPickerMode.Automatic)
             }
@@ -534,7 +585,7 @@ class ImportStore(
             }
 
             is ImportIntent.OpenRemoteSourceCreator -> {
-                if (intent.type == ImportSourceType.LOCAL_FOLDER) return
+                if (intent.type == ImportSourceType.LOCAL_FOLDER || intent.type == ImportSourceType.MEDIA_STORE) return
                 updateState { state ->
                     state.clearCreateDraft(intent.type).copy(
                         creatingSourceType = intent.type,
@@ -561,7 +612,7 @@ class ImportStore(
 
             is ImportIntent.OpenRemoteSourceEditor -> {
                 val source = state.value.sources.firstOrNull { it.source.id == intent.sourceId }?.source ?: return
-                if (source.type == ImportSourceType.LOCAL_FOLDER) return
+                if (source.type == ImportSourceType.LOCAL_FOLDER || source.type == ImportSourceType.MEDIA_STORE) return
                 updateState { state ->
                     state.copy(
                         editingSource = RemoteSourceEditorState(
@@ -688,7 +739,7 @@ class ImportStore(
                         }
                     }
 
-                    ImportSourceType.LOCAL_FOLDER -> Unit
+                    ImportSourceType.LOCAL_FOLDER, ImportSourceType.MEDIA_STORE -> Unit
                 }
             }
 
@@ -803,7 +854,7 @@ class ImportStore(
                         }
                     }
 
-                    ImportSourceType.LOCAL_FOLDER -> Unit
+                    ImportSourceType.LOCAL_FOLDER, ImportSourceType.MEDIA_STORE -> Unit
                 }
             }
 
@@ -1057,7 +1108,7 @@ class ImportStore(
         runScanningImport(ImportScanOperation.RescanSource(sourceId)) { progressSink ->
             repository.rescanSource(sourceId, progressSink)
                 .onSuccess { summary ->
-                    summary?.let(::recordScanSummary)
+                    if (sourceId != MEDIA_STORE_SOURCE_ID) summary?.let(::recordScanSummary)
                     setMessage(scanSuccessMessage(uiText(Res.string.source_rescanned), summary))
                 }
                 .onFailure { setMessage(uiText(Res.string.source_rescan_failed, it.uiErrorDetail())) }
@@ -1546,7 +1597,7 @@ class ImportStore(
                 fnMusicAccessCode = "",
             )
 
-            ImportSourceType.LOCAL_FOLDER -> this
+            ImportSourceType.LOCAL_FOLDER, ImportSourceType.MEDIA_STORE -> this
         }
     }
 
