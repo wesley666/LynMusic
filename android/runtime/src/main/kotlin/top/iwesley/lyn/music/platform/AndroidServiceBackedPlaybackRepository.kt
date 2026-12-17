@@ -90,6 +90,13 @@ internal class AndroidServiceBackedPlaybackRepository(
         return repository().prepareExternalPlaybackQueue(tracks, startIndex)
     }
 
+    override suspend fun playNext(
+        track: Track,
+        afterIndex: Int,
+        afterTrackId: String,
+        requireLocalCurrent: Boolean,
+    ): Boolean = repository().playNext(track, afterIndex, afterTrackId, requireLocalCurrent)
+
     override suspend fun playQueueIndex(index: Int) {
         Log.w(ANDROID_SERVICE_REPOSITORY_LOG_TAG, "client-play-queue-index index=$index")
         repository().playQueueIndex(index)

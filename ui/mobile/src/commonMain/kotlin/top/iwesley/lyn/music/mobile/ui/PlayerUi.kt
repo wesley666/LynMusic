@@ -472,7 +472,7 @@ internal fun PlayerQueue(
                             modifier = Modifier.fillMaxSize(),
                             verticalArrangement = Arrangement.spacedBy(2.dp),
                         ) {
-                            itemsIndexed(state.snapshot.queue, key = { _, item -> item.id }) { index, track ->
+                            itemsIndexed(state.snapshot.queue) { index, track ->
                                 QueueTrackRow(
                                     track = track,
                                     index = index,

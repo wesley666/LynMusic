@@ -11,6 +11,8 @@
     <string name="about_app_title">About LynMusic</string>
     <string name="about_device_title">About this device</string>
     <string name="common_account">Account</string>
+    <string name="track_play_next">Play next</string>
+    <string name="track_play_next_completed">Set to play next</string>
     <string name="favorites_add_track">Add to favorites</string>
     <string name="playlist_add_track">Add to playlist</string>
     <string name="lyrics_search_ready_hint">Adjust the search fields and click Search. Results will appear here.</string>

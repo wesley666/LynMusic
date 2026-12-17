@@ -11,6 +11,8 @@
     <string name="about_app_title">關於應用</string>
     <string name="about_device_title">關於本機</string>
     <string name="common_account">賬號</string>
+    <string name="track_play_next">下一首播放</string>
+    <string name="track_play_next_completed">已設為下一首</string>
     <string name="favorites_add_track">標記為喜歡</string>
     <string name="playlist_add_track">加入歌單</string>
     <string name="lyrics_search_ready_hint">修改搜索條件後點擊搜索，結果會顯示在這裡。</string>

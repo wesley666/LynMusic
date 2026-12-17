@@ -275,7 +275,8 @@ fun DesktopApp(
             if (details.top.kind == "tags") component.musicTagsStore.ensureStarted()
         }
         val latestAddToPlaylist by rememberUpdatedState<(Track) -> Unit> { openAddToPlaylist(it) }
-        val trackListBindings = remember(component, favoritesState.favoriteTrackIds,
+        val playNextAnchorId = playerState.playNextAnchorId
+        val trackListBindings = remember(component, playNextAnchorId, favoritesState.favoriteTrackIds,
             onlineFavoritesState, importState, details) {
             TrackListActionBindings(
                 favoriteState = { track ->
@@ -291,6 +292,8 @@ fun DesktopApp(
                         component.favoritesStore.dispatch(FavoritesIntent.ToggleFavorite(track))
                     }
                 },
+                playNextAnchorId = playNextAnchorId,
+                onPlayNext = { component.playerStore.dispatch(PlayerIntent.PlayNext(it)) },
                 onAddToPlaylist = { latestAddToPlaylist(it) },
                 canEditMusicTags = { canEditTrackMusicTags(it, importState.sources) },
                 onEditMusicTags = { track ->

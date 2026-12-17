@@ -637,6 +637,7 @@ internal fun TrackRow(
     var offlineVisible by remember(track.sourceId, track.id, menuContextKey, selectionMode) { mutableStateOf(false) }
     val canDownload = LocalOfflineDownloadUiState.current.onIntent != null && supportsOfflineDownload(track)
     val menuActions = trackListMenuActions(
+        onPlayNext = bindings.playNextAction(track),
         favorite = favorite,
         onSetFavorite = { value ->
             val action = bindings.onSetFavorite

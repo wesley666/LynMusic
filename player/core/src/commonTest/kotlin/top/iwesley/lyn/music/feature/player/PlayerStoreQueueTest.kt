@@ -60,6 +60,132 @@ import top.iwesley.lyn.music.data.repository.ResolvedLyricsResult
 @OptIn(ExperimentalCoroutinesApi::class)
 class PlayerStoreQueueTest : UiResourceTest() {
     @Test
+    fun `play next validates the current song and availability and reports each successful selection`() = runTest {
+        val scope = CoroutineScope(StandardTestDispatcher(testScheduler) + SupervisorJob())
+        val initial = sampleSnapshot()
+        val repository = FakeQueuePlaybackRepository(initial)
+        val cast = FakePlayerCastGateway()
+        val store = PlayerStore(repository, NoopQueueLyricsRepository(), scope, castGateway = cast)
+        try {
+            advanceUntilIdle()
+            store.dispatch(PlayerIntent.PlayNext(initial.queue.first()))
+            advanceUntilIdle()
+            for (snapshot in listOf(PlaybackSnapshot(), initial.copy(isHydratingPlayback = true))) {
+                repository.updateSnapshot(snapshot)
+                advanceUntilIdle()
+                assertLocalizedEquals(null, store.state.value.playNextAnchorId)
+                store.dispatch(PlayerIntent.PlayNext(initial.queue.last()))
+                advanceUntilIdle()
+            }
+            repository.updateSnapshot(initial)
+            cast.updateStatus(CastSessionStatus.Connecting)
+            advanceUntilIdle()
+            store.dispatch(PlayerIntent.PlayNext(initial.queue.last()))
+            advanceUntilIdle()
+            assertTrue(repository.playNextCalls.isEmpty())
+            assertTrue(store.state.value.operationNotices.isEmpty())
+
+            cast.stopCast()
+            advanceUntilIdle()
+            initial.queue.drop(1).forEach { store.dispatch(PlayerIntent.PlayNext(it)) }
+            advanceUntilIdle()
+            assertLocalizedEquals(listOf("track-2", "track-3"), repository.playNextCalls.map { it.first })
+            assertLocalizedEquals(2, store.state.value.operationNotices.map { it.id }.distinct().size)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `play next keeps the second casting occurrence selected when the paused local track moves`() = runTest {
+        val scope = CoroutineScope(StandardTestDispatcher(testScheduler) + SupervisorJob())
+        val (x, z, w) = sampleSnapshot().queue
+        val initial = PlaybackSnapshot(queue = listOf(x, z, z, w), currentIndex = 0)
+        val repository = FakeQueuePlaybackRepository(initial)
+        val cast = FakePlayerCastGateway()
+        val resolver = FakeCastMediaUrlResolver()
+        val store = PlayerStore(repository, NoopQueueLyricsRepository(), scope,
+            castGateway = cast, castMediaUrlResolver = resolver)
+        try {
+            advanceUntilIdle()
+            store.dispatch(PlayerIntent.CastToDevice("device-1"))
+            advanceUntilIdle()
+            store.dispatch(PlayerIntent.PlayQueueIndex(2))
+            advanceUntilIdle()
+            assertLocalizedEquals(z.id, store.state.value.playNextAnchorId)
+            store.dispatch(PlayerIntent.PlayNext(z))
+            store.dispatch(PlayerIntent.PlayNext(x))
+            advanceUntilIdle()
+            assertLocalizedEquals(listOf(Triple(x.id, 2, z.id)), repository.playNextCalls)
+            val changed = listOf(z, z, x, w)
+            repository.updateSnapshot(initial.copy(queue = changed, orderedQueue = changed, currentIndex = 2))
+            advanceUntilIdle()
+            assertLocalizedEquals(1, store.state.value.castQueueIndex)
+            assertLocalizedEquals(z.id, store.state.value.effectiveSnapshot.currentTrack?.id)
+            assertLocalizedEquals(x.id, store.state.value.snapshot.currentTrack?.id)
+            assertLocalizedEquals(2, resolver.resolveCallCount)
+            store.dispatch(PlayerIntent.SkipNext)
+            advanceUntilIdle()
+            assertLocalizedEquals(x.title, cast.lastRequest?.title)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `cast skip follows its resolved song when play next inserts before it`() = runTest {
+        val scope = CoroutineScope(StandardTestDispatcher(testScheduler) + SupervisorJob())
+        val initial = sampleSnapshot()
+        val (a, b, c) = initial.queue
+        val repository = FakeQueuePlaybackRepository(initial)
+        val cast = FakePlayerCastGateway()
+        val resolver = FakeCastMediaUrlResolver()
+        val store = PlayerStore(repository, NoopQueueLyricsRepository(), scope,
+            castGateway = cast, castMediaUrlResolver = resolver)
+        try {
+            advanceUntilIdle()
+            store.dispatch(PlayerIntent.CastToDevice("device-1"))
+            advanceUntilIdle()
+            val pending = CompletableDeferred<CastProxySession>()
+            resolver.pending = pending
+            store.dispatch(PlayerIntent.SkipNext)
+            runCurrent()
+            assertLocalizedEquals(2, resolver.resolveCallCount)
+            val inserted = sampleTrack("track-4", "Fourth Song")
+            store.dispatch(PlayerIntent.PlayNext(inserted))
+            runCurrent()
+            assertLocalizedEquals(listOf(Triple(inserted.id, 0, a.id)), repository.playNextCalls)
+            val edited = listOf(a, inserted, b, c)
+            repository.updateSnapshot(initial.copy(queue = edited, orderedQueue = edited))
+            runCurrent()
+            val activeSession = FakeCastProxySession()
+            pending.complete(activeSession)
+            advanceUntilIdle()
+            assertLocalizedEquals(b.title, cast.lastRequest?.title)
+            assertLocalizedEquals(2, store.state.value.castQueueIndex)
+            assertLocalizedEquals(b.id, store.state.value.effectiveSnapshot.currentTrack?.id)
+
+            // A replacement queue can also remove the song being resolved entirely.
+            val removed = CompletableDeferred<CastProxySession>()
+            resolver.pending = removed
+            store.dispatch(PlayerIntent.SkipNext)
+            runCurrent()
+            assertLocalizedEquals(3, resolver.resolveCallCount)
+            repository.updateSnapshot(initial.copy(queue = edited.dropLast(1), orderedQueue = edited.dropLast(1)))
+            runCurrent()
+            val discarded = FakeCastProxySession()
+            removed.complete(discarded)
+            advanceUntilIdle()
+            assertLocalizedEquals(1, discarded.closeCallCount)
+            assertLocalizedEquals(0, activeSession.closeCallCount)
+            assertLocalizedEquals(b.title, cast.lastRequest?.title)
+            assertLocalizedEquals(b.id, store.state.value.effectiveSnapshot.currentTrack?.id)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
     fun playbackSpeedIsLocalAndCannotChangeDuringCasting() = runTest {
         val scope = CoroutineScope(StandardTestDispatcher(testScheduler) + SupervisorJob())
         val repository = FakeQueuePlaybackRepository(sampleSnapshot())
@@ -1587,12 +1713,13 @@ private class FakePlayerCastGateway : CastGateway {
 private class FakeCastMediaUrlResolver(
     private val session: CastProxySession = FakeCastProxySession(),
 ) : CastMediaUrlResolver {
+    var pending: CompletableDeferred<CastProxySession>? = null
     var resolveCallCount: Int = 0
         private set
 
     override suspend fun resolve(track: Track, snapshot: PlaybackSnapshot): Result<CastProxySession> {
         resolveCallCount += 1
-        return Result.success(session)
+        return Result.success(pending?.await() ?: session)
     }
 
     override suspend fun release() = Unit
@@ -1673,6 +1800,7 @@ private class FakeQueuePlaybackRepository(
 
     var lastPlayTracks: List<Track>? = null
         private set
+    val playNextCalls = mutableListOf<Triple<String, Int, String>>()
     var lastPlayStartIndex: Int? = null
         private set
     var lastPlayQueueIndex: Int? = null
@@ -1717,6 +1845,17 @@ private class FakeQueuePlaybackRepository(
             metadataAlbumTitle = null,
             metadataArtworkLocator = null,
         )
+    }
+
+    override suspend fun playNext(
+        track: Track,
+        afterIndex: Int,
+        afterTrackId: String,
+        requireLocalCurrent: Boolean,
+    ): Boolean {
+        if (requireLocalCurrent && afterIndex != mutableSnapshot.value.currentIndex) return false
+        playNextCalls += Triple(track.id, afterIndex, afterTrackId)
+        return true
     }
 
     override suspend fun playTransientTracks(tracks: List<Track>, startIndex: Int) {

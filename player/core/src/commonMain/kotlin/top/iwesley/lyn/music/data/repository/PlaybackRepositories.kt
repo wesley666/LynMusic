@@ -86,6 +86,12 @@ interface PlaybackRepository {
 
     suspend fun hydratePersistedQueueIfNeeded(): PlaybackHydrationResult
     suspend fun playTracks(tracks: List<Track>, startIndex: Int)
+    suspend fun playNext(
+        track: Track,
+        afterIndex: Int,
+        afterTrackId: String,
+        requireLocalCurrent: Boolean = true,
+    ): Boolean = false
     suspend fun playTransientTracks(tracks: List<Track>, startIndex: Int)
     suspend fun prepareExternalPlaybackQueue(tracks: List<Track>, startIndex: Int): PlaybackSnapshot?
     suspend fun playQueueIndex(index: Int)
@@ -379,17 +385,60 @@ class DefaultPlaybackRepository(
             )
         }
         // The queue belongs to the repository even if the caller cancels the first load.
-        val save = scope.launch {
-            try {
-                persistSnapshotContent(queue)
-            } catch (error: CancellationException) {
-                throw error
-            } catch (error: Exception) {
-                logger.error(PLAYBACK_LOG_TAG, error) { "playback-queue-save-failed" }
-            }
-        }
+        val save = scope.launch { saveQueueSafely(queue) }
         loadGatewaySafely(loadRequest)
         save.join()
+    }
+
+    override suspend fun playNext(
+        track: Track,
+        afterIndex: Int,
+        afterTrackId: String,
+        requireLocalCurrent: Boolean,
+    ): Boolean {
+        val persistence = playbackCommandMutex.withLock {
+            val snapshot = mutableSnapshot.value
+            val queue = snapshot.queue
+            if (hasClosed || snapshot.isHydratingPlayback || snapshot.currentTrack == null) return false
+            if (requireLocalCurrent && snapshot.currentIndex != afterIndex) return false
+            if (queue.getOrNull(afterIndex)?.id != afterTrackId || track.id == afterTrackId) return false
+
+            // Search forward from the playing occurrence, wrapping only once.
+            val next = (afterIndex + 1) % queue.size
+            if (queue[next].id == track.id) return true
+            val from = (afterIndex + 1..queue.lastIndex).firstOrNull { queue[it].id == track.id }
+                ?: (0 until afterIndex).firstOrNull { queue[it].id == track.id }
+            val insertAt = if (from != null && from < afterIndex) afterIndex else afterIndex + 1
+
+            // A partial restore's original indices no longer describe the edited queue.
+            if (queuePersistence != null) queuePersistence = QueuePersistence()
+            mutableSnapshot.update { current ->
+                val edited = current.queue.toMutableList()
+                val item = if (from == null) track else edited.removeAt(from)
+                edited.add(insertAt, item)
+                val ordered = current.orderedQueue.ifEmpty { current.queue }
+                val editedOrder = when {
+                    current.mode == PlaybackMode.ORDER -> edited
+                    from != null -> ordered
+                    else -> ordered.toMutableList().apply {
+                        val anchor = indexOfQueueOccurrence(current.queue, afterIndex)
+                        add(if (anchor < 0) size else anchor + 1, track)
+                    }
+                }
+                // During casting the paused local item may itself be the one being moved.
+                val local = current.currentIndex
+                val afterRemoval = if (from != null && from < local) local - 1 else local
+                val newIndex = when {
+                    local == from -> insertAt
+                    afterRemoval >= insertAt -> afterRemoval + 1
+                    else -> afterRemoval
+                }
+                current.copy(queue = edited, orderedQueue = editedOrder, currentIndex = newIndex)
+            }
+            queuePersistence
+        }
+        if (persistence != null) scope.launch { saveQueueSafely(persistence) }.join()
+        return true
     }
 
     override suspend fun playTransientTracks(tracks: List<Track>, startIndex: Int) {
@@ -1073,6 +1122,16 @@ class DefaultPlaybackRepository(
         savedCursor = cursor
     }
 
+    private suspend fun saveQueueSafely(queue: QueuePersistence) {
+        try {
+            persistSnapshotContent(queue)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            logger.error(PLAYBACK_LOG_TAG, error) { "playback-queue-save-failed" }
+        }
+    }
+
     private suspend fun persistSnapshotContent(
         queue: QueuePersistence? = queuePersistence,
     ) = withQueueWrite(queue) { snapshot ->
@@ -1316,6 +1375,14 @@ private fun resolvePlaybackDurationMs(
         currentTrack != null && currentTrack.durationMs > 0L -> currentTrack.durationMs
         else -> currentSnapshotDurationMs.coerceAtLeast(0L)
     }
+}
+
+// A track ID may appear more than once. Preserve the occurrence, not just the ID.
+internal fun List<Track>.indexOfQueueOccurrence(previous: List<Track>, index: Int): Int {
+    val id = previous.getOrNull(index)?.id ?: return -1
+    if (this === previous) return index
+    var earlier = (0 until index).count { previous[it].id == id }
+    return indexOfFirst { it.id == id && earlier-- == 0 }
 }
 
 private const val PLAYBACK_LOG_TAG = "Playback"

@@ -8,6 +8,7 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.QueuePlayNext
 import androidx.compose.material.icons.rounded.RecentActors
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
@@ -35,7 +36,15 @@ data class TrackListActionBindings(
     val onAddToPlaylist: ((Track) -> Unit)? = null,
     val canEditMusicTags: (Track) -> Boolean = { false },
     val onEditMusicTags: ((Track) -> Unit)? = null,
-)
+    val playNextAnchorId: String? = null,
+    val onPlayNext: ((Track) -> Unit)? = null,
+) {
+    fun playNextAction(track: Track): (() -> Unit)? {
+        val action = onPlayNext ?: return null
+        if (playNextAnchorId == null || playNextAnchorId == track.id) return null
+        return { action(track) }
+    }
+}
 
 val LocalTrackListActionBindings = staticCompositionLocalOf { TrackListActionBindings() }
 
@@ -57,7 +66,10 @@ fun trackListMenuActions(
     onArtistClick: (() -> Unit)? = null,
     onAlbumClick: (() -> Unit)? = null,
     onEditMusicTags: (() -> Unit)? = null,
+    onPlayNext: (() -> Unit)? = null,
 ): List<ListItemMenuAction> = buildList {
+    add(ListItemMenuAction("play_next", uiText(Res.string.track_play_next), Icons.Rounded.QueuePlayNext,
+        enabled = onPlayNext != null, onClick = { onPlayNext?.invoke() }))
     val liked = favorite.isKnown && favorite.isFavorite
     add(ListItemMenuAction("favorite", uiText(if (liked) Res.string.favorites_remove_track else Res.string.favorites_add_track),
         if (liked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder, enabled = favorite.canChange,

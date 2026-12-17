@@ -113,6 +113,10 @@ class TrackRowMenuTest {
     @Test fun `menu actions target this row and never play navigate or select`() = onUiThread {
         Fixture().use { ui ->
             ui.click("More actions for Track A")
+            ui.click("Play next")
+            assertEquals(listOf("a"), ui.nextTracks.map { it.id })
+            assertFalse(ui.visible("Play next"))
+            ui.click("More actions for Track A")
             ui.click("Add to playlist")
             assertEquals(listOf("a"), ui.added.map { it.id })
             assertFalse(ui.visible("Remove from favorites"))
@@ -278,6 +282,7 @@ class TrackRowMenuTest {
         var plays = 0
         var navigations = 0
         var selections = 0
+        val nextTracks = mutableListOf<Track>()
         val added = mutableListOf<Track>()
         val favorites = mutableListOf<Pair<String, Boolean>>()
         val offlineIntents = mutableListOf<OfflineDownloadIntent>()
@@ -296,6 +301,8 @@ class TrackRowMenuTest {
                     LocalTrackListActionBindings provides TrackListActionBindings(
                         favoriteState = { favorite },
                         onSetFavorite = { target, value -> favorites += target.id to value; favorite = TrackFavoriteUiState(value) },
+                        playNextAnchorId = "other",
+                        onPlayNext = { nextTracks += it },
                         onAddToPlaylist = { added += it },
                     ),
                     LocalOfflineDownloadUiState provides OfflineDownloadUiState(downloadsByTrackId = downloads, onIntent = if (offline) ({ offlineIntents += it }) else null),

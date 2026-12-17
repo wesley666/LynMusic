@@ -4,10 +4,24 @@ import kotlin.test.*
 import top.iwesley.lyn.music.core.model.*
 
 class TrackListActionsTest {
+    @Test fun `play next targets the chosen row and disables the current track and unavailable queue`() {
+        val track = Track("a", "source", "A", mediaLocator = "/a.flac", relativePath = "a.flac")
+        val calls = mutableListOf<Track>()
+        val bindings = TrackListActionBindings(onPlayNext = { calls += it })
+        assertNull(bindings.playNextAction(track))
+        assertNull(bindings.copy(playNextAnchorId = "a").playNextAction(track))
+        val action = bindings.copy(playNextAnchorId = "b").playNextAction(track)
+        val first = trackListMenuActions(TrackFavoriteUiState(false), {}, null, {}, null, onPlayNext = action).first()
+        assertEquals("play_next", first.id)
+        assertTrue(first.enabled)
+        first.onClick()
+        assertEquals(listOf(track), calls)
+    }
+
     @Test fun `tag editing is optional and follows song information`() {
         var edits = 0
         val actions = trackListMenuActions(TrackFavoriteUiState(false), {}, null, {}, {}, onEditMusicTags = { edits++ })
-        assertEquals(listOf("favorite", "playlist", "info", "edit_tags", "offline"), actions.map { it.id })
+        assertEquals(listOf("play_next", "favorite", "playlist", "info", "edit_tags", "offline"), actions.map { it.id })
         actions.single { it.id == "edit_tags" }.onClick()
         assertEquals(1, edits)
         assertFalse(TrackListActionBindings().canEditMusicTags(Track("a", "local", "A", mediaLocator = "/a.flac", relativePath = "a.flac")))
@@ -40,7 +54,7 @@ class TrackListActionsTest {
                     onAlbumClick = if (albumAvailable) ({ events += "album" }) else null,
                 )
                 val navigationIds = listOfNotNull("artist".takeIf { artistAvailable }, "album".takeIf { albumAvailable })
-                assertEquals(listOf("favorite", "playlist") + navigationIds + listOf("info", "offline"), actions.map { it.id })
+                assertEquals(listOf("play_next", "favorite", "playlist") + navigationIds + listOf("info", "offline"), actions.map { it.id })
                 actions.filter { it.id in navigationIds }.forEach { it.onClick() }
                 assertEquals(navigationIds, events)
             }
@@ -48,20 +62,18 @@ class TrackListActionsTest {
     }
 
     @Test fun `actions have stable order and omit unsupported downloads`() {
-        val actions = trackListMenuActions(TrackFavoriteUiState(false), {}, {}, {}, {})
-        assertEquals(listOf("favorite", "playlist", "info", "offline"), actions.map { it.id })
+        val actions = trackListMenuActions(TrackFavoriteUiState(false), {}, {}, {}, {}, onPlayNext = {})
+        assertEquals(listOf("play_next", "favorite", "playlist", "info", "offline"), actions.map { it.id })
         assertTrue(actions.all { it.enabled })
         val unavailable = trackListMenuActions(TrackFavoriteUiState(false, canChange = false), {}, null, {}, null)
-        assertEquals(listOf("favorite", "playlist", "info"), unavailable.map { it.id })
-        assertFalse(unavailable[0].enabled)
-        assertFalse(unavailable[1].enabled)
-        assertTrue(unavailable[2].enabled)
+        assertEquals(listOf("play_next", "favorite", "playlist", "info"), unavailable.map { it.id })
+        assertEquals(listOf("info"), unavailable.filter { it.enabled }.map { it.id })
     }
 
     @Test fun `unknown state requests idempotent like and known liked state requests unlike`() {
         val calls = mutableListOf<Boolean>()
         for (state in listOf(TrackFavoriteUiState(true, isKnown = false), TrackFavoriteUiState(false), TrackFavoriteUiState(true))) {
-            trackListMenuActions(state, { calls += it }, null, {}, null).first().onClick()
+            trackListMenuActions(state, { calls += it }, null, {}, null).single { it.id == "favorite" }.onClick()
         }
         assertEquals(listOf(true, true, false), calls)
     }

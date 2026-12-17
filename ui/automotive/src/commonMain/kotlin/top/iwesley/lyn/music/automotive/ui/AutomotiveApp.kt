@@ -308,7 +308,8 @@ fun AutomotiveApp(
                 )
             }
         val latestAddToPlaylist by rememberUpdatedState<(Track) -> Unit> { openAddToPlaylist(it) }
-        val trackListBindings = remember(component, favoritesState.favoriteTrackIds,
+        val playNextAnchorId = playerState.playNextAnchorId
+        val trackListBindings = remember(component, playNextAnchorId, favoritesState.favoriteTrackIds,
             onlineFavoritesState, importState) {
             TrackListActionBindings(
                 favoriteState = { track ->
@@ -324,6 +325,8 @@ fun AutomotiveApp(
                         component.favoritesStore.dispatch(FavoritesIntent.ToggleFavorite(track))
                     }
                 },
+                playNextAnchorId = playNextAnchorId,
+                onPlayNext = { component.playerStore.dispatch(PlayerIntent.PlayNext(it)) },
                 onAddToPlaylist = { latestAddToPlaylist(it) },
             )
         }
