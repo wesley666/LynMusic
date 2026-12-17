@@ -49,7 +49,7 @@ class MyStoreTest : UiResourceTest() {
     }
 
     @Test
-    fun `ensure started collects recent content and triggers one navidrome refresh`() = runTest {
+    fun `ensure started collects recent content and refreshes other sources once`() = runTest {
         val repository = FakeMyRepository(
             tracks = listOf(sampleRecentTrack()),
             albums = listOf(sampleRecentAlbum()),
@@ -81,6 +81,7 @@ class MyStoreTest : UiResourceTest() {
         advanceUntilIdle()
 
         assertLocalizedEquals(2, repository.refreshCalls)
+        kotlin.test.assertEquals(listOf(false, true), repository.navidromeRefreshFlags)
         assertNull(store.state.value.message)
     }
 
@@ -279,7 +280,10 @@ private class FakeMyRepository(
         mutableDateKey.value = currentDateKey
     }
 
-    override suspend fun refreshNavidromeRecentPlays(): Result<Unit> {
+    val navidromeRefreshFlags = mutableListOf<Boolean>()
+
+    override suspend fun refreshNavidromeRecentPlays(includeNavidrome: Boolean): Result<Unit> {
+        navidromeRefreshFlags += includeNavidrome
         refreshCalls += 1
         return refreshResult
     }

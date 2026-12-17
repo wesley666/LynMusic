@@ -113,7 +113,7 @@ class MyStore(
                     }
             }
         }
-        refreshNavidromeRecentPlays()
+        refreshNavidromeRecentPlays(includeNavidrome = false)
     }
 
     override suspend fun handleIntent(intent: MyIntent) {
@@ -123,11 +123,11 @@ class MyStore(
         }
     }
 
-    private fun refreshNavidromeRecentPlays() {
+    private fun refreshNavidromeRecentPlays(includeNavidrome: Boolean = true) {
         if (refreshJob?.isActive == true) return
         refreshJob = storeScope.launch {
             updateState { it.copy(isRefreshingNavidrome = true) }
-            repository.refreshNavidromeRecentPlays()
+            repository.refreshNavidromeRecentPlays(includeNavidrome)
                 .onSuccess {
                     updateState {
                         it.copy(

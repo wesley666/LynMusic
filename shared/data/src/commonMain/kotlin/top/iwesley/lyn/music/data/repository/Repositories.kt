@@ -694,6 +694,7 @@ class RoomImportSourceRepository(
     private val offlineDownloadGateway: OfflineDownloadGateway = UnsupportedOfflineDownloadGateway,
     private val addressSelector: RemoteSourceAddressSelector = RemoteSourceAddressSelector(),
     override val mediaStore: MediaStoreIndex? = null,
+    private val navidromeStats: NavidromePlaybackStatsSynchronizer? = null,
 ) : ImportSourceRepository {
     override suspend fun requestMediaStorePermission(): Boolean = gateway.requestMediaStorePermission()
 
@@ -1936,8 +1937,10 @@ class RoomImportSourceRepository(
                 checkNotNull(mediaStore).setEnabled(enabled)
                 return@runCatching
             }
-            database.importSourceDao().upsert(source.copy(enabled = enabled).toEntity())
+            val updated = source.copy(enabled = enabled).toEntity()
+            database.importSourceDao().upsert(updated)
             rebuildLibrarySummaries()
+            if (enabled && !source.enabled) navidromeStats?.schedule(updated)
         }
     }
 
@@ -1965,8 +1968,11 @@ class RoomImportSourceRepository(
     private suspend fun deleteSourceRecords(sourceId: String) {
         database.favoriteTrackDao().deleteBySourceId(sourceId)
         cleanupPlaylistsForDeletedSource(sourceId)
-        database.trackPlaybackStatsDao().deleteBySourceId(sourceId)
-        database.trackDao().deleteBySourceId(sourceId)
+        database.immediateWriteTransaction {
+            database.trackPlaybackStatsDao().deleteBySourceId(sourceId)
+            database.albumPlaybackStatsDao().deleteBySourceId(sourceId)
+            database.trackDao().deleteBySourceId(sourceId)
+        }
         database.lyricsCacheDao().deleteByTrackIdPrefix(trackIdPrefix(sourceId))
         database.lyricsOffsetDao().deleteByPrefix(trackIdPrefix(sourceId))
         LyricsChanges.publish(null)
@@ -2562,12 +2568,15 @@ class RoomImportSourceRepository(
             val report = scan(batchSink) {
                 database.importTrackStageDao().deleteByScanId(scanId)
             }
-            return persistStagedScanWithProgress(
-                source = source.copy(lastScannedAt = scannedAt),
+            val indexed = source.copy(lastScannedAt = scannedAt)
+            val summary = persistStagedScanWithProgress(
+                source = indexed,
                 report = report,
                 scanId = scanId,
                 progressSink = progressSink,
             )
+            navidromeStats?.schedule(indexed.toEntity(), report.navidromeStats, scannedAt)
+            return summary
         } catch (throwable: Throwable) {
             database.importTrackStageDao().deleteBySourceId(source.id)
             persistScanFailure(source.id, throwable)

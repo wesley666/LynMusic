@@ -9,8 +9,8 @@ class LocalPlaybackStatsReporter(
 ) : PlaybackStatsReporter {
     override suspend fun reportNowPlaying(track: Track, atMillis: Long) = Unit
 
-    override suspend fun submitPlay(track: Track, atMillis: Long) {
-        val trackEntity = database.trackDao().getByIds(listOf(track.id)).firstOrNull() ?: return
+    override suspend fun submitPlay(track: Track, atMillis: Long): Unit = database.immediateWriteTransaction {
+        val trackEntity = database.trackDao().getByIds(listOf(track.id)).firstOrNull() ?: return@immediateWriteTransaction
         val submittedAt = atMillis.coerceAtLeast(0L)
         database.trackPlaybackStatsDao().incrementPlay(
             trackId = trackEntity.id,
@@ -21,6 +21,7 @@ class LocalPlaybackStatsReporter(
             ?.takeIf { it.isNotBlank() }
             ?.let { albumId ->
                 database.albumPlaybackStatsDao().incrementPlay(
+                    sourceId = trackEntity.sourceId,
                     albumId = albumId,
                     lastPlayedAt = submittedAt,
                 )

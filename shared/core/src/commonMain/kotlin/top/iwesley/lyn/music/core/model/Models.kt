@@ -308,12 +308,26 @@ data class ImportScanReport(
     val unreadableFolders: List<String> = emptyList(),
 )
 
+data class NavidromeSongStat(
+    val songId: String,
+    val albumId: String?,
+    val playCount: Int,
+    val lastPlayedAt: Long,
+)
+
+sealed interface NavidromeScanStats {
+    data class Complete(val songs: List<NavidromeSongStat>) : NavidromeScanStats
+    data object Invalid : NavidromeScanStats
+}
+
 data class ImportStreamingScanReport(
     val discoveredAudioFileCount: Int,
     val importedTrackCount: Int,
     val warnings: List<ImportScanWarning> = emptyList(),
     val failures: List<ImportScanFailure> = emptyList(),
     val totalTrackCount: Int? = null,
+    // Absent on legacy scans. An invalid snapshot must not trigger a second full fetch.
+    val navidromeStats: NavidromeScanStats? = null,
 )
 
 enum class ImportScanPhase {

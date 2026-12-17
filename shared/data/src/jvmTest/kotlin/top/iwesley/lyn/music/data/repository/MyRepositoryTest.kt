@@ -11,13 +11,21 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Clock
 import kotlin.time.Instant
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.test.runTest
+import top.iwesley.lyn.music.core.model.ImportStreamingScanReport
+import top.iwesley.lyn.music.core.model.ImportedTrackCandidate
 import top.iwesley.lyn.music.core.model.LyricsHttpClient
 import top.iwesley.lyn.music.core.model.LyricsHttpResponse
 import top.iwesley.lyn.music.core.model.LyricsRequest
+import top.iwesley.lyn.music.core.model.NavidromeScanStats
+import top.iwesley.lyn.music.core.model.NavidromeSongStat
+import top.iwesley.lyn.music.core.model.NoopDiagnosticLogger
+import top.iwesley.lyn.music.domain.RemoteSourceAddressSelector
 import top.iwesley.lyn.music.core.model.SecureCredentialStore
 import top.iwesley.lyn.music.core.model.EmbyCredential
 import top.iwesley.lyn.music.core.model.buildEmbySongLocator
@@ -46,6 +54,7 @@ class MyRepositoryTest {
         try {
             seedSource(database, sourceId = "local-1", type = "LOCAL_FOLDER", enabled = true)
             seedSource(database, sourceId = "local-disabled", type = "LOCAL_FOLDER", enabled = false)
+            seedSource(database, sourceId = "local-2", type = "LOCAL_FOLDER", enabled = true)
             database.albumDao().upsertAll(
                 listOf(
                     albumEntity("album-new", "New Album"),
@@ -56,6 +65,7 @@ class MyRepositoryTest {
             database.trackDao().upsertAll(
                 listOf(
                     trackEntity("track-old", "local-1", "Old Song", "album-old", "Old Album"),
+                    trackEntity("other-copy", "local-2", "New Song", "album-new", "New Album"),
                     trackEntity("track-new", "local-1", "New Song", "album-new", "New Album"),
                     trackEntity("track-disabled", "local-disabled", "Hidden Song", "album-disabled", "Hidden Album"),
                 ),
@@ -64,15 +74,18 @@ class MyRepositoryTest {
             database.trackPlaybackStatsDao().setPlayStats("track-new", "local-1", playCount = 2, lastPlayedAt = 300L)
             database.trackPlaybackStatsDao()
                 .setPlayStats("track-disabled", "local-disabled", playCount = 3, lastPlayedAt = 500L)
-            database.albumPlaybackStatsDao().setPlayStats("album-old", playCount = 1, lastPlayedAt = 100L)
-            database.albumPlaybackStatsDao().setPlayStats("album-new", playCount = 2, lastPlayedAt = 300L)
-            database.albumPlaybackStatsDao().setPlayStats("album-disabled", playCount = 3, lastPlayedAt = 500L)
+            database.albumPlaybackStatsDao().setPlayStats("local-1", "album-old", playCount = 1, lastPlayedAt = 100L)
+            database.albumPlaybackStatsDao().setPlayStats("local-1", "album-new", playCount = 2, lastPlayedAt = 300L)
+            database.albumPlaybackStatsDao().setPlayStats("local-disabled", "album-disabled", playCount = 3, lastPlayedAt = 500L)
 
+            database.albumPlaybackStatsDao().setPlayStats("local-disabled", "album-old", playCount = 9, lastPlayedAt = 900L)
+            database.albumPlaybackStatsDao().setPlayStats("local-2", "album-new", playCount = 5, lastPlayedAt = 250L)
             val recentTracks = repository.recentTracks.first()
             val recentAlbums = repository.recentAlbums.first()
 
             assertEquals(listOf("track-new", "track-old"), recentTracks.map { it.track.id })
             assertEquals(listOf("album-new", "album-old"), recentAlbums.map { it.album.id })
+            assertEquals(listOf(2, 1), recentAlbums.map { it.playCount })
         } finally {
             database.close()
         }
@@ -116,12 +129,12 @@ class MyRepositoryTest {
             val result = repository.refreshNavidromeRecentPlays()
 
             assertTrue(result.isSuccess)
-            assertEquals(listOf("getAlbumList2", "getAlbum"), httpClient.requestedEndpoints)
-            assertEquals("recent", httpClient.requests.first().query("type"))
+            assertEquals(listOf("ping", "login", "song", "getAlbumList2"), httpClient.requestedEndpoints)
+            assertEquals("recent", httpClient.requests.last().query("type"))
             val trackStats = database.trackPlaybackStatsDao().getByTrackId(
                 navidromeTrackIdFor("nav-source", "song-1"),
             )
-            val albumStats = database.albumPlaybackStatsDao().getByAlbumId("album-nav")
+            val albumStats = database.albumPlaybackStatsDao().getByAlbumId("nav-source", "album-nav")
             assertEquals(7, trackStats?.playCount)
             assertEquals(playedAt("2026-04-30T10:05:00Z"), trackStats?.lastPlayedAt)
             assertEquals(4, albumStats?.playCount)
@@ -134,7 +147,7 @@ class MyRepositoryTest {
     @Test
     fun `navidrome refresh failure keeps local recent stats available`() = runTest {
         val database = createMyTestDatabase()
-        val httpClient = RecordingMyHttpClient(failEndpoint = "getAlbumList2")
+        val httpClient = RecordingMyHttpClient(failEndpoint = "song")
         val repository = RoomMyRepository(
             database = database,
             secureCredentialStore = MyCredentialStore(mutableMapOf("nav-cred" to "secret")),
@@ -167,7 +180,7 @@ class MyRepositoryTest {
             val recentTracks = repository.recentTracks.first()
 
             assertTrue(result.isFailure)
-            assertEquals(listOf("getAlbumList2"), httpClient.requestedEndpoints)
+            assertEquals(listOf("ping", "login", "song"), httpClient.requestedEndpoints)
             assertEquals(listOf("Cached Song"), recentTracks.map { it.track.title })
         } finally {
             database.close()
@@ -202,6 +215,222 @@ class MyRepositoryTest {
             assertEquals(emptyList(), httpClient.requestedEndpoints)
         } finally {
             database.close()
+        }
+    }
+
+    @Test
+    fun `scan reuses song stats and maps one server album to multiple local albums`() = runTest {
+        val db = createMyTestDatabase()
+        val http = RecordingMyHttpClient(
+            albumListBody = """{"subsonic-response":{"status":"ok","albumList2":{"album":[{"id":"remote-album-1","playCount":4}]}}}""",
+        )
+        val credentials = MyCredentialStore(mutableMapOf("nav-cred" to "secret"))
+        val sync = NavidromePlaybackStatsSynchronizer(db, credentials, http, NoopDiagnosticLogger, RemoteSourceAddressSelector(), backgroundScope)
+        try {
+            seedSource(db, "nav", "NAVIDROME", true)
+            val source = checkNotNull(db.importSourceDao().getById("nav"))
+            fun id(song: String) = navidromeTrackIdFor("nav", song)
+            db.trackDao().upsertAll(listOf("a", "b", "c", "d", "e").map {
+                trackEntity(id(it), "nav", it, it, it)
+            })
+            val tracks = db.trackPlaybackStatsDao()
+            val albums = db.albumPlaybackStatsDao()
+            for (key in listOf("c", "d", "e")) tracks.setPlayStats(id(key), "nav", 9, if (key == "d") 500 else 50)
+            albums.setPlayStats("nav", "c", 9, 50)
+            albums.setPlayStats("nav", "d", 9, 500)
+            albums.setPlayStats("other", "c", 9, 50)
+            val snapshot = NavidromeScanStats.Complete(listOf(
+                NavidromeSongStat("a", "remote-album-1", 7, 100),
+                NavidromeSongStat("b", "remote-album-1", 5, 0),
+                NavidromeSongStat("c", null, 0, 0),
+                NavidromeSongStat("d", null, 1, 10),
+                NavidromeSongStat("unknown", null, 8, 10),
+            ))
+            sync.refresh(source, snapshot, scannedAt = 500)
+            sync.refresh(source, NavidromeScanStats.Invalid, scannedAt = 500)
+            assertEquals(listOf("getAlbumList2"), http.requestedEndpoints)
+            assertEquals(4, albums.getByAlbumId("nav", "a")?.playCount)
+            assertEquals(100L, albums.getByAlbumId("nav", "b")?.lastPlayedAt)
+            assertNull(albums.getByAlbumId("nav", "c"))
+            assertEquals(9, albums.getByAlbumId("nav", "d")?.playCount)
+            assertEquals(9, albums.getByAlbumId("other", "c")?.playCount)
+            assertNull(tracks.getByTrackId(id("c")))
+            assertNull(tracks.getByTrackId(id("unknown")))
+            assertEquals(9, tracks.getByTrackId(id("d"))?.playCount)
+            assertEquals(9, tracks.getByTrackId(id("e"))?.playCount)
+            assertEquals(5, tracks.getByTrackId(id("b"))?.playCount)
+            val repository = RoomMyRepository(db, credentials, http)
+            assertEquals(listOf(id("d"), id("a"), id("e")), repository.recentTracks.first().map { it.track.id })
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun `startup runs once and reenable syncs while a native rescan only requests recent albums`() = runTest {
+        val db = createMyTestDatabase()
+        val credentials = MyCredentialStore(mutableMapOf("nav-cred" to "secret"))
+        val http = RecordingMyHttpClient(albumListBody = """{"subsonic-response":{"status":"ok","albumList2":{}}}""")
+        val id = navidromeTrackIdFor("nav", "song-1")
+        val gateway = RecordingImportSourceGateway(
+            navidromeStreamingHandler = { _, _, _, sink ->
+                sink.onBatch(listOf(ImportedTrackCandidate(
+                    title = "Song", mediaLocator = buildNavidromeSongLocator("nav", "song-1"), relativePath = "song.flac",
+                )))
+                ImportStreamingScanReport(
+                    discoveredAudioFileCount = 1,
+                    importedTrackCount = 1,
+                    navidromeStats = NavidromeScanStats.Complete(listOf(NavidromeSongStat("song-1", null, 3, 20))),
+                )
+            },
+        )
+        try {
+            seedSource(db, "nav", "NAVIDROME", true)
+            seedSource(db, "disabled", "NAVIDROME", false)
+            db.trackDao().upsertAll(listOf(trackEntity(id, "nav", "Song", "album", "Album")))
+            db.albumPlaybackStatsDao().setPlayStats("nav", "album", 3, 30)
+            coroutineScope {
+                val sync = NavidromePlaybackStatsSynchronizer(db, credentials, http, NoopDiagnosticLogger, RemoteSourceAddressSelector(), this)
+                sync.start()
+                sync.start()
+            }
+            val full = listOf("ping", "login", "song", "getAlbumList2")
+            assertEquals(full, http.requestedEndpoints)
+            assertEquals(7, db.trackPlaybackStatsDao().getByTrackId(id)?.playCount)
+            assertNull(db.albumPlaybackStatsDao().getByAlbumId("nav", "album"))
+
+            val sync = NavidromePlaybackStatsSynchronizer(db, credentials, http, NoopDiagnosticLogger, RemoteSourceAddressSelector(), backgroundScope)
+            val repo = RoomImportSourceRepository(db, gateway, credentials, navidromeStats = sync)
+            assertEquals(1, repo.rescanSource("nav").getOrThrow()?.importedTrackCount)
+            val stats = db.trackPlaybackStatsDao().observeAllByRecent()
+            stats.first { rows -> rows.any { it.trackId == id && it.playCount == 3 } }
+            assertEquals(full + "getAlbumList2", http.requestedEndpoints)
+            repo.setSourceEnabled("nav", false).getOrThrow()
+            repo.setSourceEnabled("nav", true).getOrThrow()
+            stats.first { rows -> rows.any { it.trackId == id && it.playCount == 7 } }
+            assertEquals(full + "getAlbumList2" + full, http.requestedEndpoints)
+            db.albumPlaybackStatsDao().setPlayStats("nav", "shared", 1, 10)
+            db.albumPlaybackStatsDao().setPlayStats("other", "shared", 3, 30)
+            repo.deleteSource("nav").getOrThrow()
+            assertNull(db.albumPlaybackStatsDao().getByAlbumId("nav", "shared"))
+            assertNull(db.trackPlaybackStatsDao().getByTrackId(id))
+            assertEquals(3, db.albumPlaybackStatsDao().getByAlbumId("other", "shared")?.playCount)
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun `changed index rejects pending results and malformed recent albums preserve only the previous album stats`() = runTest {
+        val db = createMyTestDatabase()
+        val id = navidromeTrackIdFor("nav", "song-1")
+        val credentials = MyCredentialStore(mutableMapOf("nav-cred" to "secret"))
+        try {
+            seedSource(db, "nav", "NAVIDROME", true)
+            db.trackDao().upsertAll(listOf(trackEntity(id, "nav", "Song", "album", "Album")))
+            db.trackPlaybackStatsDao().setPlayStats(id, "nav", 12, 100)
+            db.albumPlaybackStatsDao().setPlayStats("nav", "album", 15, 100)
+            val changing = RecordingMyHttpClient { endpoint ->
+                if (endpoint == "getAlbumList2") {
+                    val source = checkNotNull(db.importSourceDao().getById("nav"))
+                    db.importSourceDao().upsert(source.copy(lastScannedAt = 200))
+                }
+            }
+            RoomMyRepository(db, credentials, changing).refreshNavidromeRecentPlays().getOrThrow()
+            assertEquals(12, db.trackPlaybackStatsDao().getByTrackId(id)?.playCount)
+            assertEquals(15, db.albumPlaybackStatsDao().getByAlbumId("nav", "album")?.playCount)
+            val malformed = RecordingMyHttpClient(albumListBody = """{"subsonic-response":{"status":"ok","albumList2":{"album":null}}}""")
+            assertTrue(RoomMyRepository(db, credentials, malformed).refreshNavidromeRecentPlays().isFailure)
+            assertEquals(7, db.trackPlaybackStatsDao().getByTrackId(id)?.playCount)
+            assertEquals(15, db.albumPlaybackStatsDao().getByAlbumId("nav", "album")?.playCount)
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun `first visit retries only failed startup sources and recovers their statistics`() = runTest {
+        val db = createMyTestDatabase()
+        val credentials = MyCredentialStore(mutableMapOf("nav-cred" to "secret"))
+        val healthy = RecordingMyHttpClient()
+        var offline = true
+        val recovering = RecordingMyHttpClient { check(!offline) }
+        val http = object : LyricsHttpClient {
+            override suspend fun request(request: LyricsRequest): Result<LyricsHttpResponse> {
+                val client = if (request.url.startsWith("https://recover.example/")) recovering else healthy
+                return client.request(request)
+            }
+        }
+        try {
+            seedSource(db, "healthy", "NAVIDROME", true)
+            seedSource(db, "recover", "NAVIDROME", true, "https://recover.example")
+            val id = navidromeTrackIdFor("recover", "song-1")
+            db.trackDao().upsertAll(listOf(trackEntity(id, "recover", "Song", null, null)))
+            db.trackPlaybackStatsDao().setPlayStats(id, "recover", 2, 100)
+            val sync = coroutineScope {
+                NavidromePlaybackStatsSynchronizer(db, credentials, http, NoopDiagnosticLogger, RemoteSourceAddressSelector(), this)
+                    .also { it.start() }
+            }
+            val full = listOf("ping", "login", "song", "getAlbumList2")
+            assertEquals(full, healthy.requestedEndpoints)
+            assertEquals(listOf("ping"), recovering.requestedEndpoints)
+            assertEquals(2, db.trackPlaybackStatsDao().getByTrackId(id)?.playCount)
+
+            offline = false
+            val repo = RoomMyRepository(db, credentials, http, navidromeStats = sync)
+            repo.refreshNavidromeRecentPlays(includeNavidrome = false).getOrThrow()
+            assertEquals(7, db.trackPlaybackStatsDao().getByTrackId(id)?.playCount)
+            assertEquals(full, healthy.requestedEndpoints)
+            assertEquals(listOf("ping") + full, recovering.requestedEndpoints)
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun `first visit skips in-flight startup and a failed retry is not repeated after recreation`() = runTest {
+        val db = createMyTestDatabase()
+        val credentials = MyCredentialStore(mutableMapOf("nav-cred" to "secret"))
+        val started = CompletableDeferred<Unit>()
+        val resume = CompletableDeferred<Unit>()
+        val http = RecordingMyHttpClient(failEndpoint = "ping") {
+            started.complete(Unit)
+            resume.await()
+        }
+        try {
+            seedSource(db, "nav", "NAVIDROME", true)
+            val repo = coroutineScope {
+                val sync = NavidromePlaybackStatsSynchronizer(db, credentials, http, NoopDiagnosticLogger, RemoteSourceAddressSelector(), this)
+                val repo = RoomMyRepository(db, credentials, http, navidromeStats = sync)
+                sync.start()
+                started.await()
+                repo.refreshNavidromeRecentPlays(includeNavidrome = false).getOrThrow()
+                assertEquals(listOf("ping"), http.requestedEndpoints)
+                resume.complete(Unit)
+                repo
+            }
+            assertTrue(repo.refreshNavidromeRecentPlays(includeNavidrome = false).isFailure)
+            repo.refreshNavidromeRecentPlays(includeNavidrome = false).getOrThrow()
+            assertEquals(listOf("ping", "ping"), http.requestedEndpoints)
+            assertTrue(repo.refreshNavidromeRecentPlays().isFailure)
+            assertEquals(3, http.requestedEndpoints.size)
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun `first visit still refreshes Subsonic but avoids repeating Navidrome startup sync`() = runTest {
+        val db = createMyTestDatabase()
+        val http = RecordingMyHttpClient(albumListBody = navidromeAlbumListBody(), albumBody = navidromeAlbumBody())
+        try {
+            seedSource(db, "nav", "NAVIDROME", true)
+            seedSource(db, "sub", "SUBSONIC", true, "https://demo.example.com", "demo", "nav-cred")
+            val repository = RoomMyRepository(db, MyCredentialStore(mutableMapOf("nav-cred" to "secret")), http)
+            repository.refreshNavidromeRecentPlays(includeNavidrome = false).getOrThrow()
+            assertEquals(listOf("getAlbumList2", "getAlbum"), http.requestedEndpoints)
+        } finally {
+            db.close()
         }
     }
 
@@ -264,7 +493,7 @@ class MyRepositoryTest {
             val trackStats = database.trackPlaybackStatsDao().getByTrackId(
                 embyTrackIdFor("emby-source", "song-e1"),
             )
-            val albumStats = database.albumPlaybackStatsDao().getByAlbumId("album-emby")
+            val albumStats = database.albumPlaybackStatsDao().getByAlbumId("emby-source", "album-emby")
             assertEquals(5, trackStats?.playCount)
             assertEquals(playedAt("2026-04-30T11:05:00Z"), trackStats?.lastPlayedAt)
             assertEquals(5, albumStats?.playCount)
@@ -1046,6 +1275,7 @@ private class RecordingMyHttpClient(
     private val albumBody: String = """{"subsonic-response":{"status":"ok","version":"1.16.1","album":{"song":[]}}}""",
     private val embyRecentBody: String = """{"Items":[],"TotalRecordCount":0}""",
     private val failEndpoint: String? = null,
+    private val onRequest: suspend (String) -> Unit = {},
 ) : LyricsHttpClient {
     val requests = mutableListOf<LyricsRequest>()
     val requestedEndpoints = mutableListOf<String>()
@@ -1054,6 +1284,7 @@ private class RecordingMyHttpClient(
         requests += request
         val endpoint = requireNotNull(parseUrl(request.url)).encodedPath.substringAfterLast('/')
         requestedEndpoints += endpoint
+        onRequest(endpoint)
         if (endpoint == failEndpoint) {
             return Result.success(
                 LyricsHttpResponse(
@@ -1066,6 +1297,8 @@ private class RecordingMyHttpClient(
             LyricsHttpResponse(
                 statusCode = 200,
                 body = when (endpoint) {
+                    "login" -> """{"token":"token"}"""
+                    "song" -> """[{"id":"song-1","albumId":"remote-album-1","playDate":"2026-04-30T10:05:00Z","playCount":7}]"""
                     "getAlbumList2" -> albumListBody
                     "getAlbum" -> albumBody
                     "Items" -> embyRecentBody

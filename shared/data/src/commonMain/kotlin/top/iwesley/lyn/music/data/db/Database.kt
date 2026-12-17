@@ -147,9 +147,10 @@ data class TrackPlaybackStatsEntity(
     val lastPlayedAt: Long,
 )
 
-@Entity(tableName = "album_playback_stats")
+@Entity(tableName = "album_playback_stats", primaryKeys = ["sourceId", "albumId"])
 data class AlbumPlaybackStatsEntity(
-    @PrimaryKey val albumId: String,
+    val sourceId: String,
+    val albumId: String,
     val playCount: Int,
     val lastPlayedAt: Long,
 )
@@ -350,8 +351,13 @@ interface ImportIndexStateDao {
     suspend fun upsert(item: ImportIndexStateEntity)
 }
 
+data class TrackAlbumRow(val id: String, val albumId: String?)
+
 @Dao
 interface TrackDao {
+    @Query("SELECT id, albumId FROM track WHERE sourceId = :sourceId")
+    suspend fun getAlbumMapping(sourceId: String): List<TrackAlbumRow>
+
     @Query("SELECT * FROM track ORDER BY title COLLATE NOCASE ASC")
     fun observeAll(): Flow<List<TrackEntity>>
 
@@ -471,6 +477,15 @@ interface ImportTrackStageDao {
 
 @Dao
 interface TrackPlaybackStatsDao {
+    @Query("SELECT * FROM track_playback_stats WHERE sourceId = :sourceId")
+    suspend fun getBySourceId(sourceId: String): List<TrackPlaybackStatsEntity>
+
+    @Query("DELETE FROM track_playback_stats WHERE sourceId = :sourceId AND trackId IN (:trackIds)")
+    suspend fun deleteBySourceAndIds(sourceId: String, trackIds: List<String>)
+
+    @Upsert
+    suspend fun upsertAll(items: List<TrackPlaybackStatsEntity>)
+
     @Query("SELECT * FROM track_playback_stats ORDER BY lastPlayedAt DESC, trackId ASC")
     fun observeAllByRecent(): Flow<List<TrackPlaybackStatsEntity>>
 
@@ -510,36 +525,48 @@ interface TrackPlaybackStatsDao {
 
 @Dao
 interface AlbumPlaybackStatsDao {
-    @Query("SELECT * FROM album_playback_stats ORDER BY lastPlayedAt DESC, albumId ASC")
+    @Query("SELECT * FROM album_playback_stats WHERE sourceId = :sourceId")
+    suspend fun getBySourceId(sourceId: String): List<AlbumPlaybackStatsEntity>
+
+    @Query("DELETE FROM album_playback_stats WHERE sourceId = :sourceId")
+    suspend fun deleteBySourceId(sourceId: String)
+
+    @Query("DELETE FROM album_playback_stats WHERE sourceId = :sourceId AND albumId IN (:albumIds)")
+    suspend fun deleteBySourceAndIds(sourceId: String, albumIds: List<String>)
+
+    @Upsert
+    suspend fun upsertAll(items: List<AlbumPlaybackStatsEntity>)
+
+    @Query("SELECT * FROM album_playback_stats ORDER BY lastPlayedAt DESC, albumId ASC, sourceId ASC")
     fun observeAllByRecent(): Flow<List<AlbumPlaybackStatsEntity>>
 
-    @Query("SELECT * FROM album_playback_stats WHERE albumId = :albumId LIMIT 1")
-    suspend fun getByAlbumId(albumId: String): AlbumPlaybackStatsEntity?
+    @Query("SELECT * FROM album_playback_stats WHERE sourceId = :sourceId AND albumId = :albumId LIMIT 1")
+    suspend fun getByAlbumId(sourceId: String, albumId: String): AlbumPlaybackStatsEntity?
 
-    @Query("SELECT * FROM album_playback_stats WHERE albumId IN (:albumIds)")
-    suspend fun getByAlbumIds(albumIds: List<String>): List<AlbumPlaybackStatsEntity>
+    @Query("SELECT * FROM album_playback_stats WHERE sourceId = :sourceId AND albumId IN (:albumIds)")
+    suspend fun getByAlbumIds(sourceId: String, albumIds: List<String>): List<AlbumPlaybackStatsEntity>
 
     @Query(
         """
-        INSERT INTO album_playback_stats (albumId, playCount, lastPlayedAt)
-        VALUES (:albumId, 1, :lastPlayedAt)
-        ON CONFLICT(albumId) DO UPDATE SET
+        INSERT INTO album_playback_stats (sourceId, albumId, playCount, lastPlayedAt)
+        VALUES (:sourceId, :albumId, 1, :lastPlayedAt)
+        ON CONFLICT(sourceId, albumId) DO UPDATE SET
             playCount = album_playback_stats.playCount + 1,
             lastPlayedAt = excluded.lastPlayedAt
         """,
     )
-    suspend fun incrementPlay(albumId: String, lastPlayedAt: Long)
+    suspend fun incrementPlay(sourceId: String, albumId: String, lastPlayedAt: Long)
 
     @Query(
         """
-        INSERT INTO album_playback_stats (albumId, playCount, lastPlayedAt)
-        VALUES (:albumId, :playCount, :lastPlayedAt)
-        ON CONFLICT(albumId) DO UPDATE SET
+        INSERT INTO album_playback_stats (sourceId, albumId, playCount, lastPlayedAt)
+        VALUES (:sourceId, :albumId, :playCount, :lastPlayedAt)
+        ON CONFLICT(sourceId, albumId) DO UPDATE SET
             playCount = excluded.playCount,
             lastPlayedAt = excluded.lastPlayedAt
         """,
     )
-    suspend fun setPlayStats(albumId: String, playCount: Int, lastPlayedAt: Long)
+    suspend fun setPlayStats(sourceId: String, albumId: String, playCount: Int, lastPlayedAt: Long)
 }
 
 @Dao
@@ -881,7 +908,7 @@ interface OfflineDownloadDao {
         OfflineDownloadEntity::class,
         ImportTrackStageEntity::class,
     ],
-    version = 21,
+    version = 22,
 )
 @ConstructedBy(LynMusicDatabaseConstructor::class)
 abstract class LynMusicDatabase : RoomDatabase() {
@@ -935,6 +962,7 @@ fun buildLynMusicDatabase(builder: Builder<LynMusicDatabase>): LynMusicDatabase 
         .addMigrations(MIGRATION_18_19)
         .addMigrations(MIGRATION_19_20)
         .addMigrations(MIGRATION_20_21)
+        .addMigrations(MIGRATION_21_22)
         .build()
 }
 
@@ -1314,5 +1342,33 @@ val MIGRATION_20_21: Migration = object : Migration(20, 21) {
         connection.execSql("ALTER TABLE lyrics_cache ADD COLUMN originalSourceId TEXT")
         connection.execSql("ALTER TABLE lyrics_cache ADD COLUMN selectedForPlayback INTEGER NOT NULL DEFAULT 0")
         connection.execSql("CREATE TABLE IF NOT EXISTS lyrics_offset (trackId TEXT NOT NULL PRIMARY KEY, lyricsVersion TEXT NOT NULL, offsetMs INTEGER NOT NULL)")
+    }
+}
+
+val MIGRATION_21_22: Migration = object : Migration(21, 22) {
+    override fun migrate(connection: SQLiteConnection) {
+        // The old album total has no source. Only per-track history can attribute plays to a source.
+        connection.execSql(
+            """
+            CREATE TABLE album_playback_stats_new (
+                sourceId TEXT NOT NULL,
+                albumId TEXT NOT NULL,
+                playCount INTEGER NOT NULL,
+                lastPlayedAt INTEGER NOT NULL,
+                PRIMARY KEY(sourceId, albumId)
+            )
+            """.trimIndent(),
+        )
+        connection.execSql(
+            """
+            INSERT INTO album_playback_stats_new (sourceId, albumId, playCount, lastPlayedAt)
+            SELECT t.sourceId, t.albumId, SUM(s.playCount), MAX(s.lastPlayedAt)
+            FROM track t JOIN track_playback_stats s ON t.id = s.trackId AND t.sourceId = s.sourceId
+            WHERE TRIM(t.albumId) <> '' AND (s.playCount > 0 OR s.lastPlayedAt > 0)
+            GROUP BY t.sourceId, t.albumId
+            """.trimIndent(),
+        )
+        connection.execSql("DROP TABLE album_playback_stats")
+        connection.execSql("ALTER TABLE album_playback_stats_new RENAME TO album_playback_stats")
     }
 }

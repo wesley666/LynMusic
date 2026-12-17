@@ -55,7 +55,7 @@ interface MyRepository {
     val hasDailyRecommendationCandidates: Flow<Boolean>
 
     fun refreshDailyRecommendationDateKey()
-    suspend fun refreshNavidromeRecentPlays(): Result<Unit>
+    suspend fun refreshNavidromeRecentPlays(includeNavidrome: Boolean = true): Result<Unit>
     suspend fun ensureDailyRecommendation(): Result<Unit>
 }
 
@@ -72,6 +72,8 @@ class RoomMyRepository(
         DefaultDailyRecommendationDateChangeNotifier(dailyRecommendationDateKeyProvider),
     private val dailyRecommendationLimit: Int = DEFAULT_DAILY_RECOMMENDATION_LIMIT,
     private val addressSelector: RemoteSourceAddressSelector = RemoteSourceAddressSelector(),
+    private val navidromeStats: NavidromePlaybackStatsSynchronizer =
+        NavidromePlaybackStatsSynchronizer(database, secureCredentialStore, httpClient, logger, addressSelector),
 ) : MyRepository {
     override val recentTracks: Flow<List<RecentTrack>> = combine(
         database.trackPlaybackStatsDao().observeAllByRecent(),
@@ -87,6 +89,7 @@ class RoomMyRepository(
             .associateBy { it.id }
         stats
             .mapNotNull { stat ->
+                if (stat.lastPlayedAt <= 0L) return@mapNotNull null
                 val track = tracksById[stat.trackId] ?: return@mapNotNull null
                 RecentTrack(
                     track = track.toDomain(artworkOverrides[track.id]),
@@ -110,7 +113,7 @@ class RoomMyRepository(
         val enabledAlbumIds = tracks
             .asSequence()
             .filter { it.sourceId in enabledSourceIds }
-            .mapNotNull { it.albumId?.takeIf(String::isNotBlank) }
+            .mapNotNull { track -> track.albumId?.takeIf(String::isNotBlank)?.let { track.sourceId to it } }
             .toSet()
         val artworkByAlbumId = tracks
             .asSequence()
@@ -124,7 +127,7 @@ class RoomMyRepository(
             }
         stats
             .mapNotNull { stat ->
-                if (stat.albumId !in enabledAlbumIds) return@mapNotNull null
+                if (stat.lastPlayedAt <= 0L || (stat.sourceId to stat.albumId) !in enabledAlbumIds) return@mapNotNull null
                 val album = albumsById[stat.albumId] ?: return@mapNotNull null
                 RecentAlbum(
                     album = album.toDomain(),
@@ -133,6 +136,7 @@ class RoomMyRepository(
                     artworkLocator = artworkByAlbumId[stat.albumId],
                 )
             }
+            .distinctBy { it.album.id }
             .take(recentAlbumLimit)
     }
 
@@ -171,14 +175,21 @@ class RoomMyRepository(
         tracks.any { track -> track.sourceId in enabledSourceIds }
     }.distinctUntilChanged()
 
-    override suspend fun refreshNavidromeRecentPlays(): Result<Unit> {
+    override suspend fun refreshNavidromeRecentPlays(includeNavidrome: Boolean): Result<Unit> {
         return runCatching {
             val failures = mutableListOf<Throwable>()
             database.importSourceDao().getAll()
                 .filter { (it.subsonicCompatibleSourceType() != null || it.isEmbySource() || it.isFnMusicSource()) && it.isLocalIndexedEnabled() }
                 .forEach { source ->
                     runCatching {
-                        if (source.isEmbySource()) {
+                        if (source.type == ImportSourceType.NAVIDROME.name) {
+                            val trigger = if (includeNavidrome) {
+                                NavidromePlaybackStatsSynchronizer.Trigger.REFRESH
+                            } else {
+                                NavidromePlaybackStatsSynchronizer.Trigger.FIRST_VISIT
+                            }
+                            navidromeStats.refresh(source, trigger = trigger)
+                        } else if (source.isEmbySource()) {
                             refreshEmbyRecentPlays(source)
                         } else if (source.isFnMusicSource()) {
                             refreshFnMusicRecentPlays(source)
@@ -190,7 +201,7 @@ class RoomMyRepository(
                         failures += throwable
                         logger.warn(MY_LOG_TAG) {
                             "navidrome-recent-refresh-failed source=${source.id} " +
-                                "cause=${throwable.message.orEmpty()}"
+                                "cause=${throwable::class.simpleName}"
                         }
                     }
                 }
@@ -300,6 +311,7 @@ class RoomMyRepository(
             logger = logger,
         )
         applyRemoteRecentPlays(
+            source.id,
             recentItems.map { item ->
                 RemoteRecentPlaySync(
                     trackId = embyTrackIdFor(source.id, item.itemId),
@@ -321,6 +333,7 @@ class RoomMyRepository(
             logger = logger,
         )
         applyRemoteRecentPlays(
+            source.id,
             recentItems.map { item ->
                 RemoteRecentPlaySync(
                     trackId = fnMusicTrackIdFor(source.id, item.guid),
@@ -332,7 +345,7 @@ class RoomMyRepository(
     }
 
     /** Writes play stats for remote recent plays whose tracks are in the local index. */
-    private suspend fun applyRemoteRecentPlays(recentItems: List<RemoteRecentPlaySync>) {
+    private suspend fun applyRemoteRecentPlays(sourceId: String, recentItems: List<RemoteRecentPlaySync>) {
         if (recentItems.isEmpty()) return
         val trackIds = recentItems
             .map { item -> item.trackId }
@@ -351,7 +364,7 @@ class RoomMyRepository(
             emptyMap()
         } else {
             database.albumPlaybackStatsDao()
-                .getByAlbumIds(candidateAlbumIds)
+                .getByAlbumIds(sourceId, candidateAlbumIds)
                 .associateBy { it.albumId }
         }
         val albumUpdates = mutableMapOf<String, EmbyAlbumRecentSync>()
@@ -377,6 +390,7 @@ class RoomMyRepository(
         }
         albumUpdates.forEach { (albumId, update) ->
             database.albumPlaybackStatsDao().setPlayStats(
+                sourceId = sourceId,
                 albumId = albumId,
                 playCount = resolveSyncedPlayCount(
                     remotePlayCount = update.playCount,
@@ -390,7 +404,7 @@ class RoomMyRepository(
     private suspend fun refreshSubsonicCompatibleRecentPlays(source: ImportSourceEntity) {
         val sourceType = source.subsonicCompatibleSourceType()
             ?: error("Subsonic-compatible 来源类型无效。")
-        val resolved = source.toSubsonicCompatibleResolvedSource()
+        val resolved = source.toSubsonicCompatibleResolvedSource(secureCredentialStore, addressSelector)
             ?: error("远程来源缺少有效凭据。")
         val recentAlbums = fetchRecentNavidromeAlbums(resolved)
         val albumDetails = recentAlbums.mapNotNull { recentAlbum ->
@@ -438,7 +452,7 @@ class RoomMyRepository(
             emptyMap()
         } else {
             database.albumPlaybackStatsDao()
-                .getByAlbumIds(candidateAlbumIds)
+                .getByAlbumIds(source.id, candidateAlbumIds)
                 .associateBy { it.albumId }
         }
 
@@ -467,6 +481,7 @@ class RoomMyRepository(
                 .distinct()
             localAlbumIds.forEach { albumId ->
                 database.albumPlaybackStatsDao().setPlayStats(
+                    sourceId = source.id,
                     albumId = albumId,
                     playCount = resolveSyncedPlayCount(
                         remotePlayCount = detail.playCount ?: detail.songs.mapNotNull { it.playCount }.maxOrNull(),
@@ -541,30 +556,6 @@ class RoomMyRepository(
         )
     }
 
-    private suspend fun ImportSourceEntity.toSubsonicCompatibleResolvedSource(): NavidromeResolvedSource? {
-        val sourceType = subsonicCompatibleSourceType() ?: return null
-        val authMode = authMode.toSubsonicAuthMode()
-        val username = username?.trim().orEmpty()
-        val credential = credentialKey?.let { secureCredentialStore.get(it) }.orEmpty()
-        if (authMode == SubsonicAuthMode.PASSWORD && (username.isBlank() || credential.isBlank())) return null
-        if (authMode == SubsonicAuthMode.API_KEY && credential.isBlank()) return null
-        return NavidromeResolvedSource(
-            baseUrl = rootReference,
-            wanBaseUrl = wanRootReference,
-            sourceId = id,
-            addressSelector = addressSelector,
-            username = username,
-            password = credential,
-            authMode = authMode,
-            sourceType = sourceType,
-        )
-    }
-
-    private fun ImportSourceEntity.subsonicCompatibleSourceType(): ImportSourceType? {
-        val sourceType = runCatching { ImportSourceType.valueOf(type) }.getOrNull() ?: return null
-        return sourceType.takeIf(::isSubsonicCompatibleSourceType)
-    }
-
     private fun ImportSourceEntity.isEmbySource(): Boolean {
         return type == ImportSourceType.EMBY.name
     }
@@ -572,6 +563,33 @@ class RoomMyRepository(
     private fun ImportSourceEntity.isFnMusicSource(): Boolean {
         return type == ImportSourceType.FN_MUSIC.name
     }
+}
+
+internal suspend fun ImportSourceEntity.toSubsonicCompatibleResolvedSource(
+    secureCredentialStore: SecureCredentialStore,
+    addressSelector: RemoteSourceAddressSelector,
+): NavidromeResolvedSource? {
+    val sourceType = subsonicCompatibleSourceType() ?: return null
+    val authMode = authMode.toSubsonicAuthMode()
+    val username = username?.trim().orEmpty()
+    val credential = credentialKey?.let { secureCredentialStore.get(it) }.orEmpty()
+    if (authMode == SubsonicAuthMode.PASSWORD && (username.isBlank() || credential.isBlank())) return null
+    if (authMode == SubsonicAuthMode.API_KEY && credential.isBlank()) return null
+    return NavidromeResolvedSource(
+        baseUrl = rootReference,
+        wanBaseUrl = wanRootReference,
+        sourceId = id,
+        addressSelector = addressSelector,
+        username = username,
+        password = credential,
+        authMode = authMode,
+        sourceType = sourceType,
+    )
+}
+
+private fun ImportSourceEntity.subsonicCompatibleSourceType(): ImportSourceType? {
+    val sourceType = runCatching { ImportSourceType.valueOf(type) }.getOrNull() ?: return null
+    return sourceType.takeIf(::isSubsonicCompatibleSourceType)
 }
 
 private fun List<ImportSourceEntity>.enabledSourceIds(): Set<String> {

@@ -28,7 +28,7 @@ class LocalPlaybackStatsReporterTest {
             reporter.submitPlay(localTrack("track-1"), atMillis = 1_000L)
 
             val trackStats = database.trackPlaybackStatsDao().getByTrackId("track-1")
-            val albumStats = database.albumPlaybackStatsDao().getByAlbumId("album-1")
+            val albumStats = database.albumPlaybackStatsDao().getByAlbumId("local-1", "album-1")
             assertEquals(1, trackStats?.playCount)
             assertEquals("local-1", trackStats?.sourceId)
             assertEquals(1_000L, trackStats?.lastPlayedAt)
@@ -53,7 +53,7 @@ class LocalPlaybackStatsReporterTest {
             reporter.submitPlay(localTrack("track-1"), atMillis = 2_500L)
 
             val trackStats = database.trackPlaybackStatsDao().getByTrackId("track-1")
-            val albumStats = database.albumPlaybackStatsDao().getByAlbumId("album-1")
+            val albumStats = database.albumPlaybackStatsDao().getByAlbumId("local-1", "album-1")
             assertEquals(2, trackStats?.playCount)
             assertEquals(2_500L, trackStats?.lastPlayedAt)
             assertEquals(2, albumStats?.playCount)
@@ -76,7 +76,7 @@ class LocalPlaybackStatsReporterTest {
             reporter.submitPlay(localTrack("track-1"), atMillis = 1_000L)
 
             assertEquals(1, database.trackPlaybackStatsDao().getByTrackId("track-1")?.playCount)
-            assertNull(database.albumPlaybackStatsDao().getByAlbumId("album-1"))
+            assertNull(database.albumPlaybackStatsDao().getByAlbumId("local-1", "album-1"))
         } finally {
             database.close()
         }
@@ -116,7 +116,7 @@ class LocalPlaybackStatsReporterTest {
             reporter.submitPlay(navidromeTrack(), atMillis = 3_000L)
 
             val trackStats = database.trackPlaybackStatsDao().getByTrackId("nav-track-1")
-            val albumStats = database.albumPlaybackStatsDao().getByAlbumId("album-nav")
+            val albumStats = database.albumPlaybackStatsDao().getByAlbumId("nav-source", "album-nav")
             assertEquals(1, trackStats?.playCount)
             assertEquals("nav-source", trackStats?.sourceId)
             assertEquals(3_000L, trackStats?.lastPlayedAt)

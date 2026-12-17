@@ -206,6 +206,7 @@ import top.iwesley.lyn.music.core.model.unsupportedAudioImportFailure
 import top.iwesley.lyn.music.core.model.warn
 import top.iwesley.lyn.music.core.model.withSecureInMemoryCache
 import top.iwesley.lyn.music.data.db.LynMusicDatabase
+import top.iwesley.lyn.music.data.repository.NavidromePlaybackStatsSynchronizer
 import top.iwesley.lyn.music.data.repository.DailyRecommendationDateChangeNotifier
 import top.iwesley.lyn.music.data.repository.DailyRecommendationDateKeyProvider
 import top.iwesley.lyn.music.data.repository.PlayerRuntimeServices
@@ -297,6 +298,7 @@ data class AndroidRuntimeGraph(
 }
 
 private val processDatabaseProvider = AndroidRuntimeDatabaseProvider()
+private var processNavidromeStats: NavidromePlaybackStatsSynchronizer? = null
 
 /** The database belongs to the app process; individual components must not close it. */
 fun openAndroidRuntimeDatabase(context: Context): LynMusicDatabase =
@@ -356,10 +358,8 @@ private fun createAndroidRuntimeGraph(
     logger: DiagnosticLogger,
 ): AndroidRuntimeGraph {
     GlobalDiagnosticLogger.installStrategy(logger)
-    val secureStore = AndroidCredentialStore(
-        context = context,
-        logger = logger,
-    ).withSecureInMemoryCache()
+    val credentialStore = AndroidCredentialStore(context.applicationContext, logger)
+    val secureStore = credentialStore.withSecureInMemoryCache()
     val appPreferencesStore = AndroidAppPreferencesStore(context)
     val networkConnectionTypeProvider = AndroidNetworkConnectionTypeProvider.get(context)
     val remoteSourceAddressSelector = AndroidRemoteSourceAddressSelector.get(context)
@@ -399,6 +399,12 @@ private fun createAndroidRuntimeGraph(
             database = database,
             runtimeServices = SharedRuntimeServices(
                 importSourceGateway = AndroidImportSourceGateway(context, activityActions, logger, navidromeHttpClient),
+                // Activity recreation must neither cancel nor restart the process-wide sync.
+                navidromeStats = synchronized(processDatabaseProvider) {
+                    processNavidromeStats ?: NavidromePlaybackStatsSynchronizer(
+                        database, credentialStore, navidromeHttpClient, logger, remoteSourceAddressSelector,
+                    ).also { processNavidromeStats = it }
+                },
                 mediaStoreIndex = if (platform.capabilities.supportsMediaStoreImport) {
                     sharedScope.launch(start = CoroutineStart.UNDISPATCHED) {
                         resumedEvents.collect { AndroidMediaStoreRuntime.onResume() }

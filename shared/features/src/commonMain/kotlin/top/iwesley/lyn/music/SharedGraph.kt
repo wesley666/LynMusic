@@ -93,6 +93,7 @@ import top.iwesley.lyn.music.data.repository.LyricsRepository
 import top.iwesley.lyn.music.data.repository.NavidromePlaybackStatsReporter
 import top.iwesley.lyn.music.data.repository.NavidromeOnlineRepository
 import top.iwesley.lyn.music.data.repository.DefaultOfflineDownloadRepository
+import top.iwesley.lyn.music.data.repository.NavidromePlaybackStatsSynchronizer
 import top.iwesley.lyn.music.data.repository.RoomMyRepository
 import top.iwesley.lyn.music.data.repository.RoomMusicTagsRepository
 import top.iwesley.lyn.music.data.repository.RoomFavoritesRepository
@@ -132,6 +133,7 @@ data class SharedRuntimeServices(
     val sambaCachePreferencesStore: SambaCachePreferencesStore,
     val themePreferencesStore: ThemePreferencesStore,
     val mediaStoreIndex: MediaStoreIndex? = null,
+    val navidromeStats: NavidromePlaybackStatsSynchronizer? = null,
     val appDisplayPreferencesStore: AppDisplayPreferencesStore = UnsupportedAppDisplayPreferencesStore,
     val compactPlayerLyricsPreferencesStore: CompactPlayerLyricsPreferencesStore =
         UnsupportedCompactPlayerLyricsPreferencesStore,
@@ -230,7 +232,13 @@ fun buildSharedGraph(
         database = database,
         gateway = runtimeServices.offlineDownloadGateway,
     )
+    val navidromeStats = runtimeServices.navidromeStats ?: NavidromePlaybackStatsSynchronizer(
+        database, runtimeServices.secureCredentialStore, runtimeServices.lyricsHttpClient,
+        runtimeServices.logger, runtimeServices.remoteSourceAddressSelector, scope,
+    )
+    navidromeStats.start()
     val importSourceRepository = RoomImportSourceRepository(
+        navidromeStats = navidromeStats,
         database = database,
         gateway = runtimeServices.importSourceGateway,
         mediaStore = runtimeServices.mediaStoreIndex,
@@ -437,6 +445,7 @@ fun buildSharedGraph(
         artworkCacheStore = runtimeServices.artworkCacheStore,
     )
     val myRepository = RoomMyRepository(
+        navidromeStats = navidromeStats,
         database = database,
         secureCredentialStore = runtimeServices.secureCredentialStore,
         httpClient = runtimeServices.lyricsHttpClient,

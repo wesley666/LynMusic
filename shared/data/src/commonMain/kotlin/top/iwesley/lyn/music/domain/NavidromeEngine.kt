@@ -19,12 +19,14 @@ import io.ktor.http.decodeURLPart
 import io.ktor.http.encodedPath
 import io.ktor.http.parseUrl
 import kotlin.math.roundToLong
+import kotlin.time.Instant
 import kotlin.random.Random
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
@@ -47,6 +49,8 @@ import top.iwesley.lyn.music.core.model.LyricsRequest
 import top.iwesley.lyn.music.core.model.NavidromeAudioQuality
 import top.iwesley.lyn.music.core.model.NavidromeLibraryProbe
 import top.iwesley.lyn.music.core.model.NavidromeSourceDraft
+import top.iwesley.lyn.music.core.model.NavidromeScanStats
+import top.iwesley.lyn.music.core.model.NavidromeSongStat
 import top.iwesley.lyn.music.core.model.NonNavidromeAudioScanResult
 import top.iwesley.lyn.music.core.model.NoopDiagnosticLogger
 import top.iwesley.lyn.music.core.model.RequestMethod
@@ -560,22 +564,32 @@ private suspend fun scanNavidromeNativeStreaming(
     var discoveredAudioFileCount = 0
     var importedTrackCount = 0
     var totalTrackCount: Int? = null
+    var stats: NavidromeStatsPages? = NavidromeStatsPages()
     var start = 0
 
     while (true) {
-        val page = requestNavidromeNativeSongPage(
-            httpClient = httpClient,
-            source = source,
-            token = token,
-            start = start,
-            pageSize = NAVIDROME_NATIVE_IMPORT_PAGE_SIZE,
-            timeoutMillis = timeoutMillis,
+        val page = requestNavidromeNativePage(
+            httpClient, source, token, "song", start, NAVIDROME_NATIVE_IMPORT_PAGE_SIZE,
+            mapOf("_sort" to "path"), timeoutMillis,
         )
-        page.totalTrackCount?.let { totalTrackCount = it }
-        if (page.songs.isEmpty()) break
+        // A bad statistic invalidates only this scan's optional snapshot, never the music import.
+        try {
+            stats?.append(page)
+        } catch (_: IllegalArgumentException) {
+            stats = null
+        }
+        page.totalCount?.let { totalTrackCount = it }
+        if (page.items.isEmpty()) {
+            // Do not replace the local index with a truncated scan.
+            requireUi(start >= (totalTrackCount ?: 0)) {
+                uiText(Res.string.server_response_empty, "Navidrome", "/api/song (_start=$start)")
+            }
+            break
+        }
 
         val batch = mutableListOf<ImportedTrackCandidate>()
-        page.songs.forEach { candidate ->
+        page.items.forEach { item ->
+            val candidate = item.toNavidromeNativeSongCandidate()
             requireUi(candidate.songId.isNotBlank()) { uiText(Res.string.server_response_field_missing, "Navidrome", "/api/song Id") }
             if (!seenSongIds.add(candidate.songId)) return@forEach
             discoveredAudioFileCount += 1
@@ -602,10 +616,8 @@ private suspend fun scanNavidromeNativeStreaming(
                 totalTrackCount = totalTrackCount,
             ),
         )
-        start += NAVIDROME_NATIVE_IMPORT_PAGE_SIZE
-        if (page.songs.size < NAVIDROME_NATIVE_IMPORT_PAGE_SIZE) break
-        val total = totalTrackCount
-        if (total != null && start >= total) break
+        start += page.items.size
+        if (totalTrackCount?.let { start >= it } ?: (page.items.size < NAVIDROME_NATIVE_IMPORT_PAGE_SIZE)) break
     }
 
     logger.log(
@@ -614,6 +626,7 @@ private suspend fun scanNavidromeNativeStreaming(
         message = "native-scan-complete source=$sourceId baseUrl=${source.baseUrl} discovered=$discoveredAudioFileCount imported=$importedTrackCount failures=${failures.size}",
     )
     return ImportStreamingScanReport(
+        navidromeStats = stats?.completeOrNull() ?: NavidromeScanStats.Invalid,
         discoveredAudioFileCount = discoveredAudioFileCount,
         importedTrackCount = importedTrackCount,
         warnings = if (discoveredAudioFileCount == 0) listOf(
@@ -919,17 +932,140 @@ private suspend fun requestNavidromeArtistItems(
         } while (true)
         return items
     }
-    val selector = source.addressSelector
-    val sourceId = source.sourceId
-    return if (selector != null && sourceId != null) {
-        selector.withAddressFallback(sourceId, source.sourceType, source.baseUrl, source.wanBaseUrl,
-            normalizeBaseUrl = ::normalizeNavidromeBaseUrl) { candidate ->
-            load(source.copy(baseUrl = candidate.value, wanBaseUrl = null, addressSelector = null))
-        }
-    } else load(source)
+    return source.withNavidromeAddress(::load)
 }
 
-private data class NavidromeNativePage(val items: List<JsonObject>, val totalCount: Int?)
+private suspend fun <T> NavidromeResolvedSource.withNavidromeAddress(
+    load: suspend (NavidromeResolvedSource) -> T,
+): T {
+    val selector = addressSelector ?: return load(this)
+    val id = sourceId ?: return load(this)
+    return selector.withAddressFallback(
+        id, sourceType, baseUrl, wanBaseUrl, normalizeBaseUrl = ::normalizeNavidromeBaseUrl,
+    ) { candidate ->
+        load(copy(baseUrl = candidate.value, wanBaseUrl = null, addressSelector = null))
+    }
+}
+
+private fun JsonObject.statId(key: String): String {
+    val value = this[key]
+    require(value is JsonPrimitive && value.isString && value.content.isNotBlank())
+    return value.content
+}
+
+private fun JsonObject.statCount(): Int {
+    val value = this["playCount"] ?: return 0
+    require(value is JsonPrimitive && !value.isString)
+    return value.content.toInt().also { require(it >= 0) }
+}
+
+private fun JsonObject.statTime(key: String): Long {
+    val value = this[key] ?: return 0L
+    require(value is JsonPrimitive && value.isString)
+    return Instant.parse(value.content).toEpochMilliseconds().coerceAtLeast(0L)
+}
+
+private fun JsonObject.statEntries(container: String, key: String): List<JsonObject> {
+    val result = this[container]
+    require(result is JsonObject)
+    if (result.isEmpty()) return emptyList()
+    val items = result[key]
+    require(items is JsonArray)
+    return items.map {
+        require(it is JsonObject)
+        it
+    }
+}
+
+private class NavidromeStatsPages {
+    private val songs = linkedMapOf<String, NavidromeSongStat>()
+    var expected: Int? = null
+        private set
+
+    fun append(page: NavidromeNativePage, timeField: String = "playDate") {
+        require(!page.invalidTotal)
+        page.totalCount?.let {
+            require(expected == null || expected == it)
+            require(songs.size + page.items.size <= it)
+            expected = it
+        }
+        for (item in page.items) {
+            val id = item.statId("id")
+            require(id !in songs)
+            songs[id] = NavidromeSongStat(
+                songId = id,
+                albumId = when (val album = item["albumId"]) {
+                    null, JsonNull -> null
+                    else -> {
+                        require(album is JsonPrimitive && album.isString)
+                        album.content.takeIf { it.isNotBlank() }
+                    }
+                },
+                playCount = item.statCount(),
+                lastPlayedAt = item.statTime(timeField),
+            )
+        }
+    }
+
+    fun completeOrNull(): NavidromeScanStats.Complete? =
+        if (expected != null && expected != songs.size) null else NavidromeScanStats.Complete(songs.values.toList())
+}
+
+internal suspend fun fetchNavidromePlaybackStats(
+    httpClient: LyricsHttpClient,
+    source: NavidromeResolvedSource,
+): List<NavidromeSongStat> = source.withNavidromeAddress { resolved ->
+    val pageSize = NAVIDROME_NATIVE_IMPORT_PAGE_SIZE
+    val pages = NavidromeStatsPages()
+    var offset = 0
+    if (resolved.authMode == SubsonicAuthMode.PASSWORD &&
+        !requestNavidromeServerInfo(httpClient, resolved, NoopDiagnosticLogger).requiresLegacyScan()
+    ) {
+        try {
+            val token = requestNavidromeNativeToken(httpClient, resolved, NoopDiagnosticLogger)
+            while (true) {
+                val page = requestNavidromeNativePage(
+                    httpClient, resolved, token, "song", offset, pageSize, mapOf("_sort" to "path"), null,
+                )
+                pages.append(page)
+                offset += page.items.size
+                if (page.items.isEmpty() || (pages.expected?.let { offset >= it } ?: (page.items.size < pageSize))) break
+            }
+            return@withNavidromeAddress requireNotNull(pages.completeOrNull()).songs
+        } catch (error: NavidromeNativeApiIncompatibleException) {
+            // Only an explicitly unsupported endpoint may switch protocols, before any page was read.
+            if (offset != 0 || error.httpStatusCode == null) throw error
+        }
+    }
+    do {
+        val response = requestNavidromeJson(
+            httpClient, resolved, "search3",
+            mapOf("query" to "", "artistCount" to "0", "albumCount" to "0",
+                "songCount" to pageSize.toString(), "songOffset" to offset.toString()),
+        )
+        val items = response.statEntries("searchResult3", "song")
+        pages.append(NavidromeNativePage(items, null), timeField = "played")
+        offset += items.size
+    } while (items.size >= pageSize)
+    requireNotNull(pages.completeOrNull()).songs
+}
+
+internal data class NavidromeAlbumStat(val albumId: String, val playCount: Int, val lastPlayedAt: Long)
+
+internal suspend fun fetchNavidromeRecentAlbumStats(
+    httpClient: LyricsHttpClient,
+    source: NavidromeResolvedSource,
+): List<NavidromeAlbumStat> = requestNavidromeJson(
+    httpClient, source, "getAlbumList2", mapOf("type" to "recent", "size" to "50"),
+).statEntries("albumList2", "album").map {
+    NavidromeAlbumStat(it.statId("id"), it.statCount(), it.statTime("played"))
+}
+
+private data class NavidromeNativePage(
+    val items: List<JsonObject>,
+    val totalCount: Int?,
+    val invalidTotal: Boolean = false,
+)
 
 private suspend fun requestNavidromeNativePage(
     httpClient: LyricsHttpClient,
@@ -972,7 +1108,9 @@ private suspend fun requestNavidromeNativePage(
         element as? JsonObject
             ?: throw NavidromeNativeApiIncompatibleException(uiText(Res.string.server_response_item_invalid, "Navidrome", endpoint, start + index))
     }
-    return NavidromeNativePage(items, response.headers.headerIgnoreCase("X-Total-Count")?.toIntOrNull())
+    val rawTotal = response.headers.headerIgnoreCase("X-Total-Count")
+    val total = rawTotal?.toIntOrNull()
+    return NavidromeNativePage(items, total, invalidTotal = rawTotal != null && total == null)
 }
 
 private fun buildNavidromeNativeUrl(
@@ -1738,7 +1876,8 @@ private fun buildSubsonicRestUrlWithRepeatedParameters(
     return URLBuilder(normalizedBaseUrl).apply {
         appendPathSegments("rest", endpoint)
         parameters.forEach { (key, value) ->
-            if (value.isNotBlank()) {
+            // search3 uses an explicit empty query to page through the entire library.
+            if (value.isNotBlank() || (endpoint == "search3" && key == "query" && value.isEmpty())) {
                 this.parameters.append(key, value)
             }
         }
