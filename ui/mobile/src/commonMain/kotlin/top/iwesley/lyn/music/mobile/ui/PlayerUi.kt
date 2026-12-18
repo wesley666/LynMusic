@@ -63,6 +63,7 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -1610,7 +1611,7 @@ private fun MobilePlayerPrimaryPane(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .clip(RoundedCornerShape(30.dp))
+                .then(if (isPhonePortrait) Modifier else Modifier.clip(RoundedCornerShape(30.dp)))
                 .alpha(if (lyricsVisible) 0f else 1f)
                 .clickable(
                     enabled = !lyricsVisible,
@@ -1704,7 +1705,10 @@ private fun PlayerInfoPane(
                 vinylSize = vinylSize,
                 isPhonePortrait = isPhonePortrait,
                 onPlayerIntent = onPlayerIntent,
-                modifier = Modifier.align(Alignment.Center),
+                // Clip artwork swipes without cutting off the lowered lyric on short screens.
+                modifier = if (isPhonePortrait) {
+                    Modifier.fillMaxSize().clip(RoundedCornerShape(30.dp)).wrapContentSize()
+                } else Modifier.align(Alignment.Center),
             )
         } else if (vinylSize > 0.dp) {
             PlayerArtworkDisplay(
@@ -1731,6 +1735,7 @@ private fun PlayerInfoPane(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
+                    .offset(y = if (isPhonePortrait) 16.dp else 0.dp)
                     .height(compactLyricsAreaHeight),
                 contentAlignment = Alignment.Center,
             ) {
