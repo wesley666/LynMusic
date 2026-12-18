@@ -52,7 +52,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import kotlin.time.Instant
 import top.iwesley.lyn.music.core.model.PlatformDescriptor
 import top.iwesley.lyn.music.core.model.RecentAlbum
 import top.iwesley.lyn.music.core.model.RecentTrack
@@ -1279,17 +1278,6 @@ private fun formatRecentStats(
     lastPlayedAt: Long,
 ): String {
     return uiString(Res.plurals.recent_track_play_summary, (playCount.coerceAtLeast(1)).toInt(), playCount.coerceAtLeast(1), formatRecentPlayedAt(lastPlayedAt))
-}
-
-private fun formatRecentPlayedAt(lastPlayedAt: Long): String {
-    return runCatching {
-        Instant.fromEpochMilliseconds(lastPlayedAt)
-            .toString()
-            .replace('T', ' ')
-            .substringBefore('.')
-            .removeSuffix("Z")
-            .take(16)
-    }.getOrDefault("")
 }
 
 private const val DAILY_RECOMMENDATION_CAROUSEL_LIMIT = 10

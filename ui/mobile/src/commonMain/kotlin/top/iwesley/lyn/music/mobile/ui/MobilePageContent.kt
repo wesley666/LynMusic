@@ -50,6 +50,7 @@ import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
@@ -140,7 +141,7 @@ internal fun MobilePageContent(
     onTabSelected: (AppTab) -> Unit,
     onTabChanged: (AppTab) -> Unit = onTabSelected,
     modifier: Modifier = Modifier,
-) {
+) = key(selectedTab == AppTab.My) {
     val details = LocalMusicDetailNavigation.current
     MusicDetailHost(onPlayerIntent, modifier, showDuration = !compact, musicTags = { route ->
         MusicTagsTab(
@@ -158,6 +159,16 @@ internal fun MobilePageContent(
     }, folder = { route ->
         FolderDetailPage(route, checkNotNull(details), libraryState, favoritesState, importState,
             onFavoritesIntent, onPlayerIntent, showDuration = !compact)
+    }, myPage = { route ->
+        val navigation = checkNotNull(details)
+        val generation = navigation.generation
+        MyDetailContent(
+            page = MyDetailPage.valueOf(route.entityId),
+            state = myState,
+            onBack = { navigation.pop(route.entryId, generation) },
+            onPlayerIntent = onPlayerIntent,
+            onOpenAlbum = { onOpenLibraryNavigationTarget(LibraryNavigationTarget.Album(it)) },
+        )
     }) {
         RootMobilePageContent(
             selectedTab = selectedTab,
@@ -272,7 +283,6 @@ internal fun RootMobilePageContent(
 
     when (selectedTab) {
         AppTab.My -> MyTab(
-            platform = platform,
             state = myState,
             onMyIntent = onMyIntent,
             onPlayerIntent = onPlayerIntent,

@@ -89,9 +89,11 @@ fun MobileApp(
         val offlineDownloadState by component.offlineDownloadStore.state.collectAsState()
         val playerState by component.playerStore.state.collectAsState()
         val presentation = rememberPlayerPresentation(component.playerStore, playerState)
-        val details = rememberMusicDetailNavigation(component.musicDetailQueries) {
+        var selectedTab by rememberSaveable { mutableStateOf(defaultSelectedAppTab) }
+        val details = rememberTabDetailNavigation(selectedTab, component.musicDetailQueries) {
             if (component.playerStore.state.value.effectiveSnapshot.currentTrack != null) presentation.expand()
         }
+        val activeDetails by rememberUpdatedState(details)
         // Keep completion feedback queued while a search/share dialog covers the player toast.
         val operationNotice = playerState.operationNotices.firstOrNull().takeIf {
             !presentation.isManualLyricsSearchVisible && !presentation.isLyricsShareVisible
@@ -105,7 +107,10 @@ fun MobileApp(
         SideEffect { onPlayerExpandedChanged(presentation.isExpanded) }
         val settingsState by component.settingsStore.state.collectAsState()
         var visibleStartupWarning by remember(startupWarning) { mutableStateOf(startupWarning) }
-        var selectedTab by rememberSaveable { mutableStateOf(defaultSelectedAppTab) }
+        val onTabSelected: (AppTab) -> Unit = { tab ->
+            if (tab != selectedTab) details.leaveTab() else details.clear()
+            selectedTab = tab
+        }
         val tabSyncGeneration = details.generation
         val onTabChanged: (AppTab) -> Unit = { tab ->
             if (!details.hasDetails && details.generation == tabSyncGeneration) selectedTab = tab
@@ -160,7 +165,7 @@ fun MobileApp(
                 }
             }
         }
-        val onOnlinePlaylistsIntent: (OnlinePlaylistsIntent) -> Unit = remember(component) {
+        val onOnlinePlaylistsIntent: (OnlinePlaylistsIntent) -> Unit = remember(component, details) {
             { intent ->
                 if (intent is OnlinePlaylistsIntent.SelectSource && intent.persist &&
                     intent.sourceId != component.onlinePlaylistsStore.state.value.sourceId && details.playlistRoute != null) {
@@ -319,7 +324,7 @@ fun MobileApp(
                     val restoration = startupAutoOpenGate.restore(
                         requested = settingsState.autoOpenPlayerOnStartup,
                     ) { component.playerStore.restorePlayback() }
-                    if (restoration.autoOpenRequested && restoration.result.hasCurrentPlayback && !details.hasDetails) {
+                    if (restoration.autoOpenRequested && restoration.result.hasCurrentPlayback && !activeDetails.hasDetails) {
                         presentation.expand()
                     }
                 }
@@ -446,7 +451,7 @@ fun MobileApp(
                             MobileShell(
                                 phoneNavigation = layoutProfile.usesPortraitLibraryNavigation,
                                 selectedTab = selectedTab,
-                                onTabSelected = { details.clear(); selectedTab = it },
+                                onTabSelected = onTabSelected,
                                 onTabChanged = onTabChanged,
                                 platform = component.platform,
                                 myState = myState,
@@ -491,7 +496,7 @@ fun MobileApp(
                         } else {
                             TabletShell(
                                 selectedTab = selectedTab,
-                                onTabSelected = { details.clear(); selectedTab = it },
+                                onTabSelected = onTabSelected,
                                 onTabChanged = onTabChanged,
                                 platform = component.platform,
                                 myState = myState,

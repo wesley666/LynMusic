@@ -29,6 +29,12 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyGridState
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -41,13 +47,13 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -64,8 +70,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlin.time.Instant
-import top.iwesley.lyn.music.core.model.PlatformDescriptor
 import top.iwesley.lyn.music.core.model.RecentAlbum
 import top.iwesley.lyn.music.core.model.RecentTrack
 import top.iwesley.lyn.music.core.model.Track
@@ -74,12 +78,10 @@ import top.iwesley.lyn.music.core.model.trackArtworkCacheKey
 import top.iwesley.lyn.music.feature.my.MyIntent
 import top.iwesley.lyn.music.feature.my.MyState
 import top.iwesley.lyn.music.feature.player.PlayerIntent
-import top.iwesley.lyn.music.mobile.ui.platform.PlatformBackHandler
 import top.iwesley.lyn.music.ui.mainShellColors
 
 @Composable
 internal fun MyTab(
-    platform: PlatformDescriptor,
     state: MyState,
     onMyIntent: (MyIntent) -> Unit,
     onPlayerIntent: (PlayerIntent) -> Unit,
@@ -87,58 +89,11 @@ internal fun MyTab(
     modifier: Modifier = Modifier,
 ) {
     val isMobile = true
-    var detailPage by rememberSaveable { mutableStateOf<MyDetailPage?>(null) }
+    val navigation = LocalMusicDetailNavigation.current
     val mainListState = rememberLazyListState()
     val dailyRecommendationCarouselState = rememberLazyListState()
     val recentAlbumCarouselState = rememberLazyListState()
-    PlatformBackHandler(enabled = detailPage != null) {
-        detailPage = null
-    }
-    when (detailPage) {
-        MyDetailPage.DailyRecommendation -> {
-            DailyRecommendationDetail(
-                tracks = state.dailyRecommendationTracks,
-                isLoading = state.isGeneratingDailyRecommendation,
-                showDuration = !isMobile,
-                onBack = { detailPage = null },
-                onPlayTrack = { index ->
-                    buildDailyRecommendationPlayIntent(state.dailyRecommendationTracks, index)?.let(onPlayerIntent)
-                },
-                modifier = modifier,
-            )
-            return
-        }
-
-        MyDetailPage.RecentTracks -> {
-            RecentTracksDetail(
-                recentTracks = state.recentTracks,
-                isLoading = state.isLoadingContent,
-                showDuration = !isMobile,
-                onBack = { detailPage = null },
-                onPlayTrack = { index ->
-                    buildRecentTracksPlayIntent(state.recentTracks, index)?.let(onPlayerIntent)
-                },
-                modifier = modifier,
-            )
-            return
-        }
-
-        MyDetailPage.RecentAlbums -> {
-            RecentAlbumsDetail(
-                recentAlbums = state.recentAlbums,
-                isLoading = state.isLoadingContent,
-                compact = isMobile,
-                onBack = { detailPage = null },
-                onOpenAlbum = onOpenAlbum,
-                modifier = modifier,
-            )
-            return
-        }
-
-        null -> Unit
-    }
-    val window = LocalWindowInfo.current.containerSize
-    val profile = with(LocalDensity.current) { buildLayoutProfile(window.width.toDp(), window.height.toDp()) }
+    val profile = myLayoutProfile()
     val isPhonePortrait = profile.isPhonePortrait
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -161,7 +116,7 @@ internal fun MyTab(
                 cardWidth = profile.maxWidth * 0.35f,
                 dailyState = dailyRecommendationCarouselState,
                 albumState = recentAlbumCarouselState,
-                onViewAll = { detailPage = it },
+                onViewAll = { navigation?.openMyPage(it) },
                 onPlayerIntent = onPlayerIntent,
                 onOpenAlbum = onOpenAlbum,
             )
@@ -173,7 +128,7 @@ internal fun MyTab(
                 isLoading = state.isGeneratingDailyRecommendation,
                 compact = isMobile,
                 carouselState = dailyRecommendationCarouselState,
-                onOpen = { detailPage = MyDetailPage.DailyRecommendation },
+                onOpen = { navigation?.openMyPage(MyDetailPage.DailyRecommendation) },
                 onPlayAll = {
                     buildDailyRecommendationPlayIntent(state.dailyRecommendationTracks, 0)?.let(onPlayerIntent)
                 },
@@ -191,7 +146,7 @@ internal fun MyTab(
                 onPlayTrack = { index ->
                     buildRecentTracksPlayIntent(state.recentTracks, index)?.let(onPlayerIntent)
                 },
-                onViewAll = { detailPage = MyDetailPage.RecentTracks },
+                onViewAll = { navigation?.openMyPage(MyDetailPage.RecentTracks) },
             )
         }
         item {
@@ -200,7 +155,7 @@ internal fun MyTab(
                 isLoading = state.isLoadingContent,
                 isMobile = isMobile,
                 onOpenAlbum = onOpenAlbum,
-                onViewAll = { detailPage = MyDetailPage.RecentAlbums },
+                onViewAll = { navigation?.openMyPage(MyDetailPage.RecentAlbums) },
             )
         }
     }
@@ -235,7 +190,8 @@ private fun LazyListScope.phoneMySections(
                 else -> PhoneMyCarousel(dailyState) {
                     itemsIndexed(dailyRecommendationCarouselItems(tracks), key = { _, track -> track.id }) { index, track ->
                         PhoneMyCoverCard(
-                            cardWidth, track.title, track.artistName, track.artworkLocator, trackArtworkCacheKey(track),
+                            Modifier.width(cardWidth), track.title, track.artistName, track.artworkLocator,
+                            trackArtworkCacheKey(track),
                         ) {
                             buildDailyRecommendationPlayIntent(tracks, index)?.let(onPlayerIntent)
                         }
@@ -258,14 +214,9 @@ private fun LazyListScope.phoneMySections(
                 )
                 else -> Column(Modifier.padding(start = MyPageInset, end = MyPageInset, top = 10.dp)) {
                     tracks.take(5).forEachIndexed { index, recent ->
-                        if (index > 0) {
-                            Box(
-                                Modifier.padding(start = 56.dp).fillMaxWidth().height(0.5.dp)
-                                    .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)),
-                            )
-                        }
+                        if (index > 0) PhoneMyDivider()
                         key(recent.track.id) {
-                            PhoneRecentTrackRow(recent.track) {
+                            PhoneMyTrackRow(recent.track) {
                                 buildRecentTracksPlayIntent(tracks, index)?.let(onPlayerIntent)
                             }
                         }
@@ -300,7 +251,7 @@ private fun LazyListScope.phoneMySections(
                         items(albums.take(10), key = { it.album.id }) { recent ->
                             val album = recent.album
                             PhoneMyCoverCard(
-                                cardWidth, album.title.ifBlank { uiString(Res.string.common_unknown_album) },
+                                Modifier.width(cardWidth), album.title.ifBlank { uiString(Res.string.common_unknown_album) },
                                 album.artistName, recent.artworkLocator,
                             ) { onOpenAlbum(album.id) }
                         }
@@ -347,14 +298,15 @@ private fun PhoneMyCarousel(state: LazyListState, content: LazyListScope.() -> U
 
 @Composable
 private fun PhoneMyCoverCard(
-    width: Dp,
+    modifier: Modifier,
     title: String,
     artist: String?,
     artworkLocator: String?,
     artworkCacheKey: String? = null,
+    recent: RecentAlbum? = null,
     onClick: () -> Unit,
 ) {
-    Column(Modifier.width(width).clip(RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp)).clickable(onClick = onClick)) {
+    Column(modifier.clip(RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp)).clickable(onClick = onClick)) {
         DailyRecommendationArtwork(
             artworkLocator = artworkLocator,
             artworkCacheKey = artworkCacheKey,
@@ -367,7 +319,19 @@ private fun PhoneMyCoverCard(
             fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis,
         )
         PhoneMyArtist(artist, fontSize = 13.5.sp)
+        if (recent != null) {
+            val count = recent.album.trackCount
+            PhoneMyStats(uiString(Res.plurals.common_track_count_short, count, count) + " · " + buildRecentAlbumSubtitle(recent))
+        }
     }
+}
+
+@Composable
+private fun PhoneMyStats(text: String) {
+    Text(
+        text, fontSize = 12.sp, lineHeight = 17.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
+        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.52f),
+    )
 }
 
 @Composable
@@ -381,7 +345,15 @@ private fun PhoneMyArtist(artist: String?, fontSize: TextUnit) {
 }
 
 @Composable
-private fun PhoneRecentTrackRow(track: Track, onPlay: () -> Unit) {
+private fun PhoneMyDivider() {
+    Box(
+        Modifier.padding(start = 56.dp).fillMaxWidth().height(0.5.dp)
+            .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)),
+    )
+}
+
+@Composable
+private fun PhoneMyTrackRow(track: Track, stats: String? = null, onPlay: () -> Unit) {
     val bindings = LocalTrackListActionBindings.current
     var menuVisible by remember(track.id) { mutableStateOf(false) }
     var infoVisible by remember(track.id) { mutableStateOf(false) }
@@ -402,12 +374,14 @@ private fun PhoneRecentTrackRow(track: Track, onPlay: () -> Unit) {
             modifier = Modifier.size(45.dp).clip(RoundedCornerShape(7.dp)),
             contentScale = ContentScale.Crop,
         )
-        Column(Modifier.weight(1f).padding(start = 11.dp)) {
+        val verticalInset = if (stats == null) 0.dp else 6.dp
+        Column(Modifier.weight(1f).padding(start = 11.dp, top = verticalInset, bottom = verticalInset)) {
             Text(
                 track.title, fontSize = 17.sp, lineHeight = 22.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 color = if (bindings.playNextAnchorId == track.id) MaterialTheme.colorScheme.primary else Color.Unspecified,
             )
             PhoneMyArtist(track.artistName, fontSize = 14.sp)
+            if (stats != null) PhoneMyStats(stats)
         }
         IconButton(onClick = { menuVisible = true }) {
             Icon(
@@ -442,7 +416,13 @@ private fun PhoneRecentTrackRow(track: Track, onPlay: () -> Unit) {
     if (infoVisible) PlayerTrackInfoDialog(track = track, onDismiss = { infoVisible = false })
 }
 
-private enum class MyDetailPage {
+@Composable
+private fun myLayoutProfile(): LayoutProfile {
+    val window = LocalWindowInfo.current.containerSize
+    return with(LocalDensity.current) { buildLayoutProfile(window.width.toDp(), window.height.toDp()) }
+}
+
+internal enum class MyDetailPage {
     DailyRecommendation,
     RecentTracks,
     RecentAlbums,
@@ -784,122 +764,128 @@ private fun DailyRecommendationArtwork(
 }
 
 @Composable
-private fun DailyRecommendationDetail(
-    tracks: List<Track>,
-    isLoading: Boolean,
-    showDuration: Boolean,
+internal fun MyDetailContent(
+    page: MyDetailPage,
+    state: MyState,
     onBack: () -> Unit,
-    onPlayTrack: (Int) -> Unit,
-    modifier: Modifier = Modifier,
+    onPlayerIntent: (PlayerIntent) -> Unit,
+    onOpenAlbum: (String) -> Unit,
 ) {
-    val indexColumnWidth = rememberListIndexColumnWidth(tracks.size)
-    LazyColumn(
-        modifier = modifier.fillMaxSize(),
-        contentPadding = dockContentPadding(PaddingValues(horizontal = 16.dp, vertical = 18.dp)),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
-        item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                MyDetailBackButton(onBack = onBack)
-                Box(modifier = Modifier.weight(1f)) {
-                    SectionTitle(
-                        title = uiString(Res.string.recommendations_daily_title),
-                        subtitle = if (tracks.isEmpty()) uiString(Res.string.recommendations_today_playlist) else uiString(Res.plurals.common_track_count_short, (tracks.size).toInt(), tracks.size),
-                    )
-                }
-                OutlinedButton(
-                    onClick = { onPlayTrack(0) },
-                    enabled = tracks.isNotEmpty(),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.PlayArrow,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Text(
-                        text = uiString(Res.string.player_play_all),
-                        modifier = Modifier.padding(start = 8.dp),
-                    )
-                }
-            }
+    val phone = myLayoutProfile().isPhonePortrait
+    val modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
+    if (page == MyDetailPage.RecentAlbums) {
+        RecentAlbumsDetail(state.recentAlbums, state.isLoadingContent, phone, onBack, onOpenAlbum, modifier)
+        return
+    }
+
+    val daily = page == MyDetailPage.DailyRecommendation
+    val recommendations = state.dailyRecommendationTracks
+    val recent = state.recentTracks
+    val count = if (daily) recommendations.size else recent.size
+    val loading = if (daily) state.isGeneratingDailyRecommendation else state.isLoadingContent
+    val title = uiString(if (daily) Res.string.recommendations_daily_title else Res.string.recent_tracks_title)
+    val subtitle = when {
+        count > 0 -> uiString(Res.plurals.common_track_count_short, count, count)
+        daily -> uiString(Res.string.recommendations_today_playlist)
+        else -> ""
+    }
+    fun play(index: Int) {
+        val intent = if (daily) {
+            buildDailyRecommendationPlayIntent(recommendations, index)
+        } else {
+            buildRecentTracksPlayIntent(recent, index)
         }
-        if (isLoading || tracks.isEmpty()) {
-            item {
-                MainShellElevatedCard {
-                    Column(
-                        modifier = Modifier.padding(18.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        if (isLoading) {
-                            RecentLoadingRow(text = uiString(Res.string.recommendations_generating_description))
-                        } else {
-                            InlineEmptyState(
-                                title = uiString(Res.string.recommendations_empty_title),
-                                body = uiString(Res.string.recommendations_empty_hint),
-                            )
-                        }
-                    }
-                }
+        intent?.let(onPlayerIntent)
+    }
+    val playAll: (() -> Unit)? = if (daily) ({ play(0) }) else null
+    val indexWidth = if (phone) 0.dp else rememberListIndexColumnWidth(count)
+    // Keep the restored position out of the short loading/empty layout until the songs arrive.
+    val songsState = rememberLazyListState()
+    val showingStatus = loading || count == 0
+    LazyColumn(
+        modifier = modifier,
+        state = if (showingStatus) remember { LazyListState() } else songsState,
+        contentPadding = myDetailPadding(phone),
+        verticalArrangement = Arrangement.spacedBy(if (phone) 0.dp else 16.dp),
+    ) {
+        if (phone) {
+            stickyHeader {
+                PhoneMyDetailHeader(title, subtitle, onBack, playAll, playEnabled = count > 0 && !loading)
             }
         } else {
-            itemsIndexed(tracks, key = { _, track -> track.id }) { index, track ->
-                DailyRecommendationTrackRow(
-                    track = track,
-                    index = index,
-                    indexColumnWidth = indexColumnWidth,
-                    showDuration = showDuration,
-                    onClick = { onPlayTrack(index) },
-                )
+            item { MyDetailHeader(title, subtitle, onBack, playAll, playEnabled = count > 0 && !loading) }
+        }
+        if (showingStatus) {
+            item {
+                if (daily && !phone) {
+                    MainShellElevatedCard {
+                        Box(Modifier.padding(18.dp)) { MyDetailStatus(page, loading, 14.dp) }
+                    }
+                } else MyDetailStatus(page, loading, if (phone) 0.dp else 14.dp)
+            }
+        } else {
+            items(count, key = { if (daily) recommendations[it].id else recent[it].track.id }) { index ->
+                val track = if (daily) recommendations[index] else recent[index].track
+                if (phone) {
+                    if (index > 0) PhoneMyDivider()
+                    val stats = if (daily) null else formatRecentStats(recent[index].playCount, recent[index].lastPlayedAt)
+                    PhoneMyTrackRow(track, stats) { play(index) }
+                } else if (daily) {
+                    DailyRecommendationTrackRow(track, index, indexWidth, showDuration = false) { play(index) }
+                } else {
+                    RecentTrackRow(recent[index], index, indexWidth, showDuration = false) { play(index) }
+                }
             }
         }
     }
 }
 
 @Composable
-private fun RecentTracksDetail(
-    recentTracks: List<RecentTrack>,
-    isLoading: Boolean,
-    showDuration: Boolean,
+private fun myDetailPadding(phone: Boolean) = dockContentPadding(
+    if (phone) PaddingValues(start = MyPageInset, end = MyPageInset, bottom = 20.dp)
+    else PaddingValues(horizontal = 16.dp, vertical = 18.dp),
+)
+
+@Composable
+private fun MyDetailStatus(page: MyDetailPage, loading: Boolean, inset: Dp) {
+    if (loading) {
+        RecentLoadingRow(
+            uiString(if (page == MyDetailPage.DailyRecommendation) Res.string.recommendations_generating_description
+                else Res.string.recent_plays_loading),
+            startPadding = inset,
+        )
+        return
+    }
+    val (title, hint) = when (page) {
+        MyDetailPage.DailyRecommendation -> Res.string.recommendations_empty_title to Res.string.recommendations_empty_hint
+        MyDetailPage.RecentTracks -> Res.string.recent_tracks_empty_title to Res.string.recent_tracks_empty_hint
+        MyDetailPage.RecentAlbums -> Res.string.recent_albums_empty_title to Res.string.recent_albums_empty_hint
+    }
+    InlineEmptyState(uiString(title), uiString(hint), startPadding = inset)
+}
+
+@Composable
+private fun PhoneMyDetailHeader(
+    title: String,
+    subtitle: String,
     onBack: () -> Unit,
-    onPlayTrack: (Int) -> Unit,
-    modifier: Modifier = Modifier,
+    onPlayAll: (() -> Unit)? = null,
+    playEnabled: Boolean = false,
 ) {
-    val indexColumnWidth = rememberListIndexColumnWidth(recentTracks.size)
-    LazyColumn(
-        modifier = modifier.fillMaxSize(),
-        contentPadding = dockContentPadding(PaddingValues(
-            horizontal = if (showDuration) 32.dp else 16.dp,
-            vertical = if (showDuration) 28.dp else 18.dp,
-        )),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+    Row(
+        Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background).padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        item {
-            MyDetailHeader(
-                title = uiString(Res.string.recent_tracks_title),
-                subtitle = if (recentTracks.isEmpty()) "" else uiString(Res.plurals.common_track_count_short, (recentTracks.size).toInt(), recentTracks.size),
-                onBack = onBack,
-            )
+        MyDetailBackButton(onBack)
+        Column(Modifier.weight(1f).padding(end = 6.dp)) {
+            Text(title, fontSize = 20.sp, lineHeight = 26.sp, fontWeight = FontWeight.Bold,
+                maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (subtitle.isNotEmpty()) PhoneMyStats(subtitle)
         }
-        when {
-            isLoading -> item { RecentLoadingRow() }
-            recentTracks.isEmpty() -> item {
-                InlineEmptyState(
-                    title = uiString(Res.string.recent_tracks_empty_title),
-                    body = uiString(Res.string.recent_tracks_empty_hint),
-                )
-            }
-            else -> itemsIndexed(recentTracks, key = { _, recentTrack -> recentTrack.track.id }) { index, recentTrack ->
-                RecentTrackRow(
-                    recentTrack = recentTrack,
-                    index = index,
-                    indexColumnWidth = indexColumnWidth,
-                    showDuration = showDuration,
-                    onClick = { onPlayTrack(index) },
-                )
+        if (onPlayAll != null) {
+            TextButton(onClick = onPlayAll, enabled = playEnabled) {
+                Icon(Icons.Rounded.PlayArrow, null, Modifier.size(20.dp))
+                Text(uiString(Res.string.player_play_all), maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
     }
@@ -909,39 +895,47 @@ private fun RecentTracksDetail(
 private fun RecentAlbumsDetail(
     recentAlbums: List<RecentAlbum>,
     isLoading: Boolean,
-    compact: Boolean,
+    phone: Boolean,
     onBack: () -> Unit,
     onOpenAlbum: (String) -> Unit,
-    modifier: Modifier = Modifier,
+    modifier: Modifier,
 ) {
-    LazyColumn(
-        modifier = modifier.fillMaxSize(),
-        contentPadding = dockContentPadding(PaddingValues(
-            horizontal = if (compact) 16.dp else 32.dp,
-            vertical = if (compact) 18.dp else 28.dp,
-        )),
+    val title = uiString(Res.string.recent_albums_title)
+    val count = recentAlbums.size
+    val subtitle = if (count == 0) "" else uiString(Res.plurals.recent_album_count, count, count)
+    val albumsState = rememberLazyGridState()
+    val showingStatus = isLoading || recentAlbums.isEmpty()
+    LazyVerticalGrid(
+        columns = GridCells.Fixed(if (phone) 2 else 1),
+        modifier = modifier,
+        state = if (showingStatus) remember { LazyGridState() } else albumsState,
+        contentPadding = myDetailPadding(phone),
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        item {
-            MyDetailHeader(
-                title = uiString(Res.string.recent_albums_title),
-                subtitle = if (recentAlbums.isEmpty()) "" else uiString(Res.plurals.recent_album_count, (recentAlbums.size).toInt(), recentAlbums.size),
-                onBack = onBack,
-            )
+        if (phone) {
+            stickyHeader { PhoneMyDetailHeader(title, subtitle, onBack) }
+        } else {
+            item { MyDetailHeader(title, subtitle, onBack) }
         }
-        when {
-            isLoading -> item { RecentLoadingRow() }
-            recentAlbums.isEmpty() -> item {
-                InlineEmptyState(
-                    title = uiString(Res.string.recent_albums_empty_title),
-                    body = uiString(Res.string.recent_albums_empty_hint),
-                )
+        if (showingStatus) {
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                MyDetailStatus(MyDetailPage.RecentAlbums, isLoading, if (phone) 0.dp else 14.dp)
             }
-            else -> items(recentAlbums, key = { recentAlbum -> recentAlbum.album.id }) { recentAlbum ->
-                RecentAlbumRow(
-                    recentAlbum = recentAlbum,
-                    onClick = { onOpenAlbum(recentAlbum.album.id) },
-                )
+        } else {
+            items(recentAlbums, key = { it.album.id }) { recent ->
+                val album = recent.album
+                if (phone) {
+                    PhoneMyCoverCard(
+                        modifier = Modifier.fillMaxWidth(),
+                        title = album.title.ifBlank { uiString(Res.string.common_unknown_album) },
+                        artist = album.artistName,
+                        artworkLocator = recent.artworkLocator,
+                        recent = recent,
+                    ) { onOpenAlbum(album.id) }
+                } else {
+                    RecentAlbumRow(recent) { onOpenAlbum(album.id) }
+                }
             }
         }
     }
@@ -952,6 +946,8 @@ private fun MyDetailHeader(
     title: String,
     subtitle: String,
     onBack: () -> Unit,
+    onPlayAll: (() -> Unit)? = null,
+    playEnabled: Boolean = false,
 ) {
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -964,6 +960,12 @@ private fun MyDetailHeader(
                 title = title,
                 subtitle = subtitle,
             )
+        }
+        if (onPlayAll != null) {
+            OutlinedButton(onClick = onPlayAll, enabled = playEnabled) {
+                Icon(Icons.Rounded.PlayArrow, null, Modifier.size(18.dp))
+                Text(uiString(Res.string.player_play_all), modifier = Modifier.padding(start = 8.dp))
+            }
         }
     }
 }
@@ -1546,17 +1548,6 @@ private fun formatRecentStats(
     lastPlayedAt: Long,
 ): String {
     return uiString(Res.plurals.recent_track_play_summary, (playCount.coerceAtLeast(1)).toInt(), playCount.coerceAtLeast(1), formatRecentPlayedAt(lastPlayedAt))
-}
-
-private fun formatRecentPlayedAt(lastPlayedAt: Long): String {
-    return runCatching {
-        Instant.fromEpochMilliseconds(lastPlayedAt)
-            .toString()
-            .replace('T', ' ')
-            .substringBefore('.')
-            .removeSuffix("Z")
-            .take(16)
-    }.getOrDefault("")
 }
 
 private const val DAILY_RECOMMENDATION_CAROUSEL_LIMIT = 10

@@ -12,6 +12,38 @@ import top.iwesley.lyn.music.feature.details.*
 import top.iwesley.lyn.music.feature.library.LibrarySourceFilter
 
 class MusicDetailNavigationTest {
+    @Test fun myListsHaveDistinctSerializableRoutesAndDoNotDuplicateOnRapidClicks() = runTest {
+        val owner = owner()
+        for (page in MyDetailPage.entries) {
+            owner.openMyPage(page)
+            val route = owner.top
+            assertEquals("my", route.kind)
+            assertEquals(page.name, route.entityId)
+            assertEquals(route, Json.decodeFromString<MusicDetailRoute>(Json.encodeToString(route)))
+            owner.openMyPage(page)
+            assertEquals(route, owner.top)
+            assertEquals(2, owner.backStack.size)
+            owner.requestBack()
+            assertFalse(owner.hasDetails)
+        }
+    }
+
+    @Test fun playerRestoresOnReturningToMyListWithoutPoppingTheList() = runTest {
+        var restores = 0
+        val owner = owner(restore = { restores++ })
+        owner.openMyPage(MyDetailPage.RecentTracks)
+        val list = owner.top
+        owner.open(LibraryNavigationTarget.Album("a"), fromPlayer = true)
+        owner.open(LibraryNavigationTarget.Artist("b"))
+        owner.pop()
+        assertEquals(0, restores)
+        owner.pop()
+        assertEquals(list, owner.top)
+        assertEquals(1, restores)
+        owner.pop()
+        assertEquals(1, restores)
+    }
+
     @Test fun tagRoutePushAndPopRetainOriginEntryAndItsPosition() = runTest {
         val owner = owner()
         owner.open(LibraryNavigationTarget.Album("album"))

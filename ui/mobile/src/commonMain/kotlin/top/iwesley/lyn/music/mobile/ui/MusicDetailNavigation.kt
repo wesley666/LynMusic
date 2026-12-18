@@ -9,7 +9,9 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.TopAppBarState
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.SaveableStateHolder
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
@@ -31,6 +33,7 @@ import kotlinx.serialization.modules.*
 import top.iwesley.lyn.music.feature.details.*
 import top.iwesley.lyn.music.feature.library.*
 import top.iwesley.lyn.music.feature.player.PlayerIntent
+import top.iwesley.lyn.music.core.model.AppTab
 import top.iwesley.lyn.music.core.model.PlaylistSummary
 import kotlin.random.Random
 
@@ -165,6 +168,7 @@ internal class MusicDetailNavigation(
         if (backStack.any { (it as MusicDetailRoute).kind == "folder" })
             LibraryBrowserRootView.Folders else LibraryBrowserRootView.Tracks),
     val libraryAlbumState: LibraryAlbumBrowserState = LibraryAlbumBrowserState(),
+    val myPageState: SaveableStateHolder? = null,
 ) {
     val top get() = backStack.last() as MusicDetailRoute
     val hasDetails get() = backStack.size > 1
@@ -190,6 +194,14 @@ internal class MusicDetailNavigation(
         val route = target.detailRoute()
         if (route.entityId.isBlank() || route.sourceId?.isBlank() == true) return
         if (fromPlayer) restorePlayer.value = true
+        push(route)
+    }
+
+    fun openMyPage(page: MyDetailPage) {
+        push(MusicDetailRoute(kind = "my", entityId = page.name))
+    }
+
+    private fun push(route: MusicDetailRoute) {
         if (top.sameTarget(route)) return
         captureGesture()
         generation++
@@ -263,10 +275,22 @@ internal class MusicDetailNavigation(
         entries[top.entryId]?.cancel()
         backHandlers.remove(top.entryId)
         backStack.removeAt(backStack.lastIndex)
-        if (!hasDetails && restorePlayer.value) {
+        if (restorePlayer.value && (!hasDetails || top.kind == "my")) {
             restorePlayer.value = false
             onRestorePlayer()
         }
+    }
+
+    fun leaveTab() {
+        if (myPageState == null) {
+            clear()
+            return
+        }
+        // Keep My's routes and saveable UI state, but release off-screen queries.
+        generation++
+        restorePlayer.value = false
+        gestureGeneration = null
+        dispose()
     }
 
     fun clear() {
@@ -345,8 +369,20 @@ private val detailSavedStateConfiguration = SavedStateConfiguration {
 }
 
 @Composable
+internal fun rememberTabDetailNavigation(
+    selectedTab: AppTab,
+    queries: MusicDetailQueries,
+    onRestorePlayer: () -> Unit,
+): MusicDetailNavigation {
+    val shared = rememberMusicDetailNavigation(queries, onRestorePlayer = onRestorePlayer)
+    val my = rememberMusicDetailNavigation(queries, rememberSaveableStateHolder(), onRestorePlayer)
+    return if (selectedTab == AppTab.My) my else shared
+}
+
+@Composable
 internal fun rememberMusicDetailNavigation(
     queries: MusicDetailQueries,
+    myPageState: SaveableStateHolder? = null,
     onRestorePlayer: () -> Unit,
 ): MusicDetailNavigation {
     val stack = rememberNavBackStack(detailSavedStateConfiguration, MusicDetailRoute())
@@ -361,7 +397,7 @@ internal fun rememberMusicDetailNavigation(
     val navigation = remember(stack, queries, libraryRootState, libraryAlbumState) {
         MusicDetailNavigation(stack, queries, scope, restore,
             onRestorePlayer = { latestRestore() }, libraryRootState = libraryRootState,
-            libraryAlbumState = libraryAlbumState)
+            libraryAlbumState = libraryAlbumState, myPageState = myPageState)
     }
     DisposableEffect(navigation) { onDispose { navigation.dispose() } }
     return navigation
@@ -375,12 +411,14 @@ internal fun MusicDetailHost(
     musicTags: @Composable (MusicDetailRoute) -> Unit = {},
     playlist: @Composable (MusicDetailRoute) -> Unit = {},
     folder: @Composable (MusicDetailRoute) -> Unit = {},
+    myPage: @Composable (MusicDetailRoute) -> Unit = {},
     root: @Composable () -> Unit,
 ) {
     val navigation = LocalMusicDetailNavigation.current
     val currentMusicTags by rememberUpdatedState(musicTags)
     val currentPlaylist by rememberUpdatedState(playlist)
     val currentFolder by rememberUpdatedState(folder)
+    val currentMyPage by rememberUpdatedState(myPage)
     if (navigation == null) { root(); return }
     DisposableEffect(navigation) {
         onDispose { navigation.releaseRemovedEntries() }
@@ -403,7 +441,8 @@ internal fun MusicDetailHost(
     }
     // Shells can replace this host on layout or tab-group changes. A saveable decorator must
     // belong to one host; the root navigation owner retains the actual detail entry states.
-    val saveable = rememberSaveableStateHolderNavEntryDecorator<NavKey>()
+    val saveable = navigation.myPageState?.let { rememberSaveableStateHolderNavEntryDecorator<NavKey>(it) }
+        ?: rememberSaveableStateHolderNavEntryDecorator<NavKey>()
     val lifetime = remember(navigation) {
         NavEntryDecorator<NavKey>(onPop = navigation::release) { entry -> entry.Content() }
     }
@@ -453,6 +492,7 @@ internal fun MusicDetailHost(
                 ) {
                     when {
                         route.isRoot -> root()
+                        route.kind == "my" -> currentMyPage(route)
                         route.kind == "tags" -> currentMusicTags(route)
                         route.kind == "playlist" -> currentPlaylist(route)
                         route.kind == "folder" -> currentFolder(route)
