@@ -1,5 +1,11 @@
 package top.iwesley.lyn.music.mobile.ui
 
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -18,7 +24,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -39,7 +44,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.selected
@@ -48,9 +55,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import kotlin.math.PI
+import kotlin.math.sin
 import kotlinx.coroutines.launch
+import top.iwesley.lyn.music.LynArtworkImage
 import top.iwesley.lyn.music.core.model.PlaybackMode
 import top.iwesley.lyn.music.core.model.Track
+import top.iwesley.lyn.music.core.model.trackArtworkCacheKey
 import top.iwesley.lyn.music.feature.player.PlayerIntent
 import top.iwesley.lyn.music.formatDuration
 import top.iwesley.lyn.music.resources.*
@@ -191,6 +202,32 @@ internal fun PhoneQueueSheet(
 }
 
 @Composable
+private fun QueuePlayingBars(color: Color) {
+    val transition = rememberInfiniteTransition(label = "QueuePlayingBars")
+    val phase = transition.animateFloat(
+        initialValue = 0f,
+        targetValue = (2 * PI).toFloat(),
+        animationSpec = infiniteRepeatable(tween(durationMillis = 1600, easing = LinearEasing)),
+        label = "BarPhase",
+    )
+    Canvas(Modifier.size(18.dp)) {
+        val angle = phase.value
+        repeat(5) { index ->
+            val x = size.width * (index + 0.5f) / 5f
+            val pulse = 0.10f * sin(2f * angle + index * 2.4f) + 0.06f * sin(3f * angle + index * 1.3f)
+            val halfHeight = size.height * (0.24f + pulse)
+            drawLine(
+                color = color,
+                start = Offset(x, center.y - halfHeight),
+                end = Offset(x, center.y + halfHeight),
+                strokeWidth = size.width / 9f,
+                cap = StrokeCap.Round,
+            )
+        }
+    }
+}
+
+@Composable
 private fun PhoneQueueRow(
     track: Track,
     index: Int,
@@ -215,16 +252,26 @@ private fun PhoneQueueRow(
     ) {
         if (isCurrent) {
             ListIndexColumn(index, indexWidth) {
-                Icon(
-                    imageVector = if (isPlaying) Icons.Rounded.GraphicEq else Icons.Rounded.Pause,
-                    contentDescription = null,
-                    tint = colors.primary,
-                    modifier = Modifier.size(18.dp),
-                )
+                if (isPlaying) {
+                    QueuePlayingBars(colors.primary)
+                } else {
+                    Icon(
+                        imageVector = Icons.Rounded.Pause,
+                        contentDescription = null,
+                        tint = colors.primary,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
             }
         } else {
             ListIndexColumn(index, indexWidth, color = secondary)
         }
+        LynArtworkImage(
+            artworkLocator = track.artworkLocator,
+            artworkCacheKey = trackArtworkCacheKey(track),
+            contentDescription = null,
+            modifier = Modifier.size(36.dp).clip(RoundedCornerShape(6.dp)),
+        )
         Layout(
             modifier = Modifier.weight(1f),
             content = {
