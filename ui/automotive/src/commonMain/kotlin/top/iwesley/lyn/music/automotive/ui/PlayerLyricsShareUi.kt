@@ -85,6 +85,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -107,7 +108,8 @@ import top.iwesley.lyn.music.core.model.trackArtworkCacheKey
 import top.iwesley.lyn.music.feature.player.PlayerIntent
 import top.iwesley.lyn.music.feature.player.PlayerState
 import top.iwesley.lyn.music.automotive.ui.platform.PlatformBackHandler
-import top.iwesley.lyn.music.automotive.ui.platform.lyricsSharePreviewFontFamily
+import top.iwesley.lyn.music.platform.ProvideLyricsShareFonts
+import top.iwesley.lyn.music.platform.rememberLyricsShareFontFamily
 import top.iwesley.lyn.music.platform.PreparedPlaybackBackgroundState
 import top.iwesley.lyn.music.platform.drawPlaybackBackgroundDither
 import top.iwesley.lyn.music.platform.drawPreparedPlaybackBackgroundWithFallback
@@ -922,7 +924,7 @@ internal fun LyricsShareOverlay(
     state: PlayerState,
     onPlayerIntent: (PlayerIntent) -> Unit,
     modifier: Modifier = Modifier,
-) {
+) = ProvideLyricsShareFonts {
     val presentation = currentPlayerPresentation()
     val semanticsLabel2 = uiString(Res.string.lyrics_share_clear_selection)
 
@@ -930,7 +932,7 @@ internal fun LyricsShareOverlay(
 
     val semanticsLabel4 = if (state.isShareSaving) uiString(Res.string.lyrics_share_saving_label) else uiString(Res.string.lyrics_share_save_locally)
 
-    val lyrics = state.lyrics ?: return
+    val lyrics = state.lyrics ?: return@ProvideLyricsShareFonts
     val shellColors = mainShellColors
     val previewBytes = state.sharePreviewBytes
     val shareCardModel = state.shareCardModel
@@ -941,7 +943,7 @@ internal fun LyricsShareOverlay(
         artworkCacheKey = artworkCacheKey,
         enabled = state.selectedLyricsShareTemplate == LyricsShareTemplate.ARTWORK_TINT &&
             shareCardModel != null &&
-            previewBytes == null,
+            previewBytes == null && state.sharePreviewOverflow == null,
     )
     val visibleShareLyricsLines = remember(lyrics) {
         buildVisiblePlayerLyricsLines(lyrics)
@@ -955,19 +957,20 @@ internal fun LyricsShareOverlay(
     val primaryTextColor = MaterialTheme.colorScheme.onSurface
     val secondaryTextColor = shellColors.secondaryText
     val bannerMessage = state.sharePreviewError ?: state.shareMessage
-    val exportActionsEnabled = isLyricsShareCopyMenuEnabled(
+    val copyMenuEnabled = isLyricsShareCopyMenuEnabled(
         selectedLineCount = state.selectedLyricsLineIndices.size,
         isSaving = state.isShareSaving,
         isCopying = state.isShareCopying,
     )
+    val imageActionsEnabled = copyMenuEnabled && state.sharePreviewOverflow == null
     var isFullscreenPreviewVisible by remember { mutableStateOf(false) }
     var isCopyMenuExpanded by rememberSaveable { mutableStateOf(false) }
     val fullscreenPreviewEnabled = shouldEnableLyricsShareFullscreen(
         platform = platform,
-        hasPreviewContent = state.shareCardModel != null,
+        hasPreviewContent = state.shareCardModel != null && state.sharePreviewOverflow == null,
     )
-    LaunchedEffect(exportActionsEnabled) {
-        if (!exportActionsEnabled) {
+    LaunchedEffect(copyMenuEnabled) {
+        if (!copyMenuEnabled) {
             isCopyMenuExpanded = false
         }
     }
@@ -1192,7 +1195,8 @@ internal fun LyricsShareOverlay(
                                 )
                             }
                             LyricsShareCopyMenuButton(
-                                enabled = exportActionsEnabled,
+                                enabled = copyMenuEnabled,
+                                imageEnabled = imageActionsEnabled,
                                 isCopying = state.isShareCopying,
                                 expanded = isCopyMenuExpanded,
                                 onExpandedChange = { isCopyMenuExpanded = it },
@@ -1206,7 +1210,7 @@ internal fun LyricsShareOverlay(
                             )
                             Button(
                                 onClick = { onPlayerIntent(PlayerIntent.SaveLyricsShareImage) },
-                                enabled = exportActionsEnabled,
+                                enabled = imageActionsEnabled,
                                 modifier = Modifier
                                     .weight(1f)
                                     .semantics { contentDescription = semanticsLabel4 },
@@ -1262,7 +1266,8 @@ internal fun LyricsShareOverlay(
                             }
                             Spacer(Modifier.width(10.dp))
                             LyricsShareCopyMenuButton(
-                                enabled = exportActionsEnabled,
+                                enabled = copyMenuEnabled,
+                                imageEnabled = imageActionsEnabled,
                                 isCopying = state.isShareCopying,
                                 expanded = isCopyMenuExpanded,
                                 onExpandedChange = { isCopyMenuExpanded = it },
@@ -1272,7 +1277,7 @@ internal fun LyricsShareOverlay(
                             Spacer(Modifier.width(10.dp))
                             Button(
                                 onClick = { onPlayerIntent(PlayerIntent.SaveLyricsShareImage) },
-                                enabled = exportActionsEnabled,
+                                enabled = imageActionsEnabled,
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = MaterialTheme.colorScheme.primary,
                                     contentColor = MaterialTheme.colorScheme.onPrimary,
@@ -1303,6 +1308,7 @@ internal fun LyricsShareOverlay(
 @Composable
 private fun LyricsShareCopyMenuButton(
     enabled: Boolean,
+    imageEnabled: Boolean,
     isCopying: Boolean,
     expanded: Boolean,
     onExpandedChange: (Boolean) -> Unit,
@@ -1345,17 +1351,16 @@ private fun LyricsShareCopyMenuButton(
             tonalElevation = 0.dp,
         ) {
             DropdownMenuItem(
+                enabled = imageEnabled,
                 text = {
                     Text(
                         lyricsShareCopyMenuLabels().first(),
-                        color = MaterialTheme.colorScheme.onSurface,
                     )
                 },
                 leadingIcon = {
                     Icon(
                         imageVector = Icons.Rounded.ContentCopy,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 },
                 onClick = {
@@ -1606,12 +1611,12 @@ private fun LyricsShareFontMenuList(
                 .padding(end = if (shouldShowIndexBar) LyricsShareFontMenuIndexReservedPadding else 0.dp),
         ) {
             availableFonts.forEach { option ->
-                val previewFontFamily = lyricsSharePreviewFontFamily(
+                val previewFontFamily = rememberLyricsShareFontFamily(
                     fontKey = option.fontKey,
                     displayName = option.uiDisplayName(),
                     fontFilePath = option.fontFilePath,
                 )
-                val isSelected = option.fontKey == selectedFontKey
+                val isSelected = option.fontKey.equals(selectedFontKey, ignoreCase = true)
                 DropdownMenuItem(
                     modifier = Modifier.height(LyricsShareFontMenuItemHeight),
                     text = {
@@ -2082,7 +2087,7 @@ private fun LyricsSharePreviewPane(
                     Modifier.fillMaxSize()
                 }
                 LyricsSharePreviewContent(
-                    shareCardModel = shareCardModel,
+                    state = state,
                     previewBytes = previewBytes,
                     artworkCacheKey = artworkCacheKey,
                     preparedShareBackground = preparedShareBackground,
@@ -2102,18 +2107,26 @@ private fun LyricsSharePreviewPane(
 
 @Composable
 private fun LyricsSharePreviewContent(
-    shareCardModel: LyricsShareCardModel?,
+    state: PlayerState,
     previewBytes: ByteArray?,
     artworkCacheKey: String?,
     preparedShareBackground: PreparedPlaybackBackgroundState,
     modifier: Modifier = Modifier,
-    scrollablePlaceholder: Boolean = true,
+    fullscreen: Boolean = false,
 ) {
+    val shareCardModel = state.shareCardModel
+    val overflow = state.sharePreviewOverflow
     Box(
         modifier = modifier,
         contentAlignment = Alignment.Center,
     ) {
         when {
+            overflow != null -> Text(
+                text = overflow.displayText(),
+                textAlign = TextAlign.Center,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+
             shareCardModel == null -> {
                 EmptyStateCard(
                     title = uiString(Res.string.lyrics_share_select_lyrics),
@@ -2135,15 +2148,21 @@ private fun LyricsSharePreviewContent(
             }
 
             else -> {
+                val previewFontFamily = rememberLyricsShareFontFamily(
+                    fontKey = shareCardModel.fontKey,
+                    displayName = shareCardModel.fontKey,
+                    fontFilePath = state.selectedLyricsShareFontFilePath,
+                )
                 when (shareCardModel.template) {
                     LyricsShareTemplate.NOTE -> LyricsShareNoteCard(
                         model = shareCardModel,
+                        previewFontFamily = previewFontFamily,
                         artworkCacheKey = artworkCacheKey,
                         modifier = Modifier.fillMaxWidth(),
                     )
 
                     LyricsShareTemplate.ARTWORK_TINT -> {
-                        val artworkTintPlaceholderModifier = if (scrollablePlaceholder) {
+                        val artworkTintPlaceholderModifier = if (!fullscreen) {
                             Modifier
                                 .fillMaxSize()
                                 .verticalScroll(rememberScrollState())
@@ -2156,6 +2175,7 @@ private fun LyricsSharePreviewContent(
                         ) {
                             LyricsShareArtworkTintCard(
                                 model = shareCardModel,
+                                previewFontFamily = previewFontFamily,
                                 artworkCacheKey = artworkCacheKey,
                                 preparedBackground = preparedShareBackground,
                                 modifier = Modifier.fillMaxWidth(),
@@ -2177,7 +2197,7 @@ private fun LyricsShareFullscreenPreviewOverlay(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val shareCardModel = state.shareCardModel ?: return
+    if (state.shareCardModel == null) return
     val contentInteractionSource = remember { MutableInteractionSource() }
     val scrollState = rememberScrollState()
     PlatformBackHandler(onBack = onDismiss)
@@ -2200,14 +2220,14 @@ private fun LyricsShareFullscreenPreviewOverlay(
         ) {
             if (previewBytes != null) {
                 LyricsSharePreviewContent(
-                    shareCardModel = shareCardModel,
+                    state = state,
                     previewBytes = previewBytes,
                     artworkCacheKey = artworkCacheKey,
                     preparedShareBackground = preparedShareBackground,
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(top = 28.dp, bottom = 12.dp),
-                    scrollablePlaceholder = false,
+                    fullscreen = true,
                 )
             } else {
                 Column(
@@ -2219,14 +2239,14 @@ private fun LyricsShareFullscreenPreviewOverlay(
                     verticalArrangement = Arrangement.Center,
                 ) {
                     LyricsSharePreviewContent(
-                        shareCardModel = shareCardModel,
+                        state = state,
                         previewBytes = null,
                         artworkCacheKey = artworkCacheKey,
                         preparedShareBackground = preparedShareBackground,
                         modifier = Modifier
                             .fillMaxWidth()
                             .widthIn(max = 560.dp),
-                        scrollablePlaceholder = false,
+                        fullscreen = true,
                     )
                 }
             }
@@ -2273,13 +2293,10 @@ private fun LyricsShareRenderingBadge(
 @Composable
 private fun LyricsShareNoteCard(
     model: LyricsShareCardModel,
+    previewFontFamily: FontFamily?,
     artworkCacheKey: String?,
     modifier: Modifier = Modifier,
 ) {
-    val previewFontFamily = lyricsSharePreviewFontFamily(
-        fontKey = model.fontKey,
-        displayName = model.fontKey,
-    )
     val primaryTextColor = Color(0xFF3C2E24)
     val footerTextColor = composeColorFromArgb(LyricsShareCardSpec.TEXT_FOOTER_ARGB)
     val secondaryTextColor = Color(0xFF70584B)
@@ -2349,14 +2366,11 @@ private fun LyricsShareNoteCard(
 @Composable
 private fun LyricsShareArtworkTintCard(
     model: LyricsShareCardModel,
+    previewFontFamily: FontFamily?,
     artworkCacheKey: String?,
     preparedBackground: PreparedPlaybackBackgroundState,
     modifier: Modifier = Modifier,
 ) {
-    val previewFontFamily = lyricsSharePreviewFontFamily(
-        fontKey = model.fontKey,
-        displayName = model.fontKey,
-    )
     val spec = when (preparedBackground) {
         is PreparedPlaybackBackgroundState.Ready -> preparedBackground.lyricsShareSpec
         is PreparedPlaybackBackgroundState.Fallback -> preparedBackground.lyricsShareSpec

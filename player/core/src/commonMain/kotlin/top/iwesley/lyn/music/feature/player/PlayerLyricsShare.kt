@@ -154,6 +154,7 @@ internal class PlayerLyricsShare(
             ?: DEFAULT_LYRICS_SHARE_FONT_KEY.takeIf { supportsFontSelection }
         var selectedFontDisplayName = currentState.selectedLyricsShareFontDisplayName
             .takeIf { currentState.selectedLyricsShareFontKey == selectedFontKey }
+        var selectedFontFilePath: String? = null
         var clearedMissingImportedFont = false
         var resolvedImportedFontOnOpen = false
         val importedFont = resolveOpeningImportedLyricsShareFont(selectedFontKey)
@@ -169,6 +170,7 @@ internal class PlayerLyricsShare(
 
             is ImportedLyricsShareFontOpenResult.Resolved -> {
                 selectedFontDisplayName = importedFont.displayName
+                selectedFontFilePath = importedFont.filePath
                 resolvedImportedFontOnOpen = true
             }
 
@@ -180,6 +182,7 @@ internal class PlayerLyricsShare(
             }
             if (availableSelectedFont != null) {
                 selectedFontDisplayName = availableSelectedFont.displayName
+                selectedFontFilePath = selectedFontFilePath ?: availableSelectedFont.fontFilePath
             } else if (!resolvedImportedFontOnOpen) {
                 val resolvedFontKey = resolveLyricsShareFontSelection(
                     availableFonts = currentState.availableLyricsShareFonts,
@@ -189,11 +192,12 @@ internal class PlayerLyricsShare(
                     if (!persistResolvedFont(resolvedFontKey, session, currentState.lyricsShareFontChoiceRevision, initializationId = requestId)) return
                 }
                 selectedFontKey = resolvedFontKey
-                selectedFontDisplayName = currentState.availableLyricsShareFonts
+                val resolvedFont = currentState.availableLyricsShareFonts
                     .firstOrNull { option ->
                         resolvedFontKey?.let { option.fontKey.equals(it, ignoreCase = true) } == true
                     }
-                    ?.displayName
+                selectedFontDisplayName = resolvedFont?.displayName
+                selectedFontFilePath = resolvedFont?.fontFilePath
             }
         }
         kotlinx.coroutines.currentCoroutineContext().ensureActive()
@@ -213,6 +217,7 @@ internal class PlayerLyricsShare(
                 lyricsShareInitializationRequestId = null,
                 selectedLyricsShareFontKey = selectedFontKey,
                 selectedLyricsShareFontDisplayName = selectedFontDisplayName,
+                selectedLyricsShareFontFilePath = selectedFontFilePath,
                 selectedLyricsLineIndices = defaultSelection,
                 shareCardModel = deriveLyricsShareCardModel(
                     snapshot = it.effectiveSnapshot,
@@ -224,6 +229,7 @@ internal class PlayerLyricsShare(
                 sharePreviewBytes = null,
                 sharePreviewModel = null,
                 sharePreviewSelection = emptySet(),
+                sharePreviewOverflow = null,
                 sharePreviewError = null,
                 isShareRendering = false,
                 lyricsSharePreviewRequestId = null,
@@ -281,9 +287,11 @@ internal class PlayerLyricsShare(
                 selectedLyricsShareTemplate = template,
                 selectedLyricsShareFontKey = font?.fontKey ?: latest.selectedLyricsShareFontKey,
                 selectedLyricsShareFontDisplayName = font?.displayName ?: latest.selectedLyricsShareFontDisplayName,
+                selectedLyricsShareFontFilePath = if (font != null) font.fontFilePath else latest.selectedLyricsShareFontFilePath,
                 lyricsShareFontChoiceRevision = fontRevision ?: latest.lyricsShareFontChoiceRevision,
                 shareCardModel = deriveLyricsShareCardModel(latest.effectiveSnapshot, latest.lyrics,
                     selection, template, font?.fontKey ?: latest.selectedLyricsShareFontKey),
+                sharePreviewOverflow = if (selection.isEmpty()) null else latest.sharePreviewOverflow,
                 sharePreviewBytes = if (clear) null else latest.sharePreviewBytes,
                 sharePreviewModel = if (clear) null else latest.sharePreviewModel,
                 sharePreviewSelection = if (clear) emptySet() else latest.sharePreviewSelection,
@@ -363,6 +371,7 @@ internal class PlayerLyricsShare(
             if (model == null) current.copy(
                 shareCardModel = null, sharePreviewBytes = null, sharePreviewModel = null,
                 sharePreviewSelection = emptySet(),
+                sharePreviewOverflow = null,
                 sharePreviewError = null, isShareRendering = false, lyricsSharePreviewRequestId = null,
                 lyricsSharePreviewRevision = requestId,
             ) else current.copy(
@@ -395,6 +404,7 @@ internal class PlayerLyricsShare(
                 if (!matchesContent(current)) return@updateState current
                 current.copy(
                     sharePreviewBytes = bytes, sharePreviewModel = model, sharePreviewSelection = selection,
+                    sharePreviewOverflow = null,
                     sharePreviewError = null, isShareRendering = false, lyricsSharePreviewRequestId = null,
                 )
             }
@@ -402,8 +412,12 @@ internal class PlayerLyricsShare(
             currentCoroutineContext().ensureActive()
             updateState { current ->
                 if (!matchesContent(current)) return@updateState current
-                current.copy(
-                    sharePreviewError = uiText(Res.string.lyrics_share_image_generation_failed, error.uiErrorDetail()),
+                if (error is LyricsShareContentOverflowException) current.copy(
+                    sharePreviewBytes = null, sharePreviewModel = null, sharePreviewSelection = emptySet(),
+                    sharePreviewOverflow = error.text, sharePreviewError = null,
+                    isShareRendering = false, lyricsSharePreviewRequestId = null,
+                ) else current.copy(
+                    sharePreviewOverflow = null, sharePreviewError = error.lyricsShareGenerationError(),
                     isShareRendering = false, lyricsSharePreviewRequestId = null,
                 )
             }
@@ -420,6 +434,7 @@ internal class PlayerLyricsShare(
         val session = current.lyricsShareSession ?: return
         val track = current.effectiveSnapshot.currentTrack ?: return
         if (current.isLyricsShareInitializing || session.trackId != track.id) return
+        if (current.sharePreviewOverflow != null) return
         if (current.selectedLyricsLineIndices.isEmpty()) {
             updateState { if (it.lyricsShareSession == session) it.copy(shareMessage = uiText(Res.string.lyrics_share_line_selection_required)) else it }
             return
@@ -443,11 +458,10 @@ internal class PlayerLyricsShare(
 
     private fun completeImageSave(request: SubmittedImageSave, message: UiText) {
         updateState { current ->
-            if (current.lyricsShareSession == request.session && current.lyricsShareSaveRequestId == request.id &&
+            val active = current.lyricsShareSession == request.session && current.lyricsShareSaveRequestId == request.id &&
                 current.effectiveSnapshot.currentTrack?.id == request.track.id
-            ) {
-                current.copy(isShareSaving = false, lyricsShareSaveRequestId = null, shareMessage = message)
-            } else current.withOperationNotice(request.id, request.track, message)
+            val finished = if (active) current.copy(isShareSaving = false, lyricsShareSaveRequestId = null) else current
+            finished.withExportMessage(request.id, request.track, message, active)
         }
     }
 
@@ -463,6 +477,7 @@ internal class PlayerLyricsShare(
             return
         }
         val content = if (copyImage) {
+            if (current.sharePreviewOverflow != null) return
             val model = deriveLyricsShareCardModel(current.effectiveSnapshot, current.lyrics,
                 current.selectedLyricsLineIndices.toSet(), current.selectedLyricsShareTemplate, current.selectedLyricsShareFontKey) ?: return
             val bytes = current.sharePreviewBytes?.takeIf { current.hasFreshSharePreview && current.shareCardModel == model }?.copyOf()
@@ -480,12 +495,17 @@ internal class PlayerLyricsShare(
 
     private fun completeLyricsCopy(request: SubmittedLyricsCopy, message: UiText) {
         updateState { current ->
-            if (current.lyricsShareSession == request.session && current.lyricsShareCopyRequestId == request.id &&
+            val active = current.lyricsShareSession == request.session && current.lyricsShareCopyRequestId == request.id &&
                 current.effectiveSnapshot.currentTrack?.id == request.track.id
-            ) {
-                current.copy(isShareCopying = false, lyricsShareCopyRequestId = null, shareMessage = message)
-            } else current.withOperationNotice(request.id, request.track, message)
+            val finished = if (active) current.copy(isShareCopying = false, lyricsShareCopyRequestId = null) else current
+            finished.withExportMessage(request.id, request.track, message, active)
         }
+    }
+
+    private fun PlayerState.withExportMessage(id: Long, track: Track, message: UiText, active: Boolean): PlayerState {
+        // Only the live preview knows whether the current selection still overflows.
+        if (lyricsShareSession != null && message == uiText(Res.string.lyrics_share_content_too_long)) return this
+        return if (active) copy(shareMessage = message) else withOperationNotice(id, track, message)
     }
 
     private suspend fun resolveOpeningImportedLyricsShareFont(
@@ -505,7 +525,7 @@ internal class PlayerLyricsShare(
             ?.trim()
             ?.takeIf { it.isNotEmpty() }
             ?: parseImportedLyricsShareFontDisplayNameFromPath(fontPath)
-        return ImportedLyricsShareFontOpenResult.Resolved(displayName)
+        return ImportedLyricsShareFontOpenResult.Resolved(displayName, fontPath)
     }
 
     private fun requestLyricsShareFonts() {
@@ -553,9 +573,11 @@ internal class PlayerLyricsShare(
                     isLyricsShareFontsLoading = false, lyricsShareFontsRequestId = null, lyricsShareFontsError = null)
                 // An explicit edit during persistence keeps its newer choice.
                 if (current.lyricsShareFontChoiceRevision != revision) return@updateState loaded
+                val option = normalizedFonts.first { it.fontKey == resolvedKey }
                 val resolved = loaded.copy(
                     selectedLyricsShareFontKey = resolvedKey,
-                    selectedLyricsShareFontDisplayName = normalizedFonts.first { it.fontKey == resolvedKey }.displayName,
+                    selectedLyricsShareFontDisplayName = option.displayName,
+                    selectedLyricsShareFontFilePath = option.fontFilePath,
                 )
                 val model = resolved.lyricsShareModel()
                 // Metadata/lyrics may have changed before the state observer can schedule a preview.
@@ -584,6 +606,7 @@ internal class PlayerLyricsShare(
         val tasks = sessionTasks.value
         updateState {
             it.copy(availableLyricsShareFonts = emptyList(), isLyricsShareFontsLoading = false,
+                selectedLyricsShareFontFilePath = null,
                 lyricsShareFontsRequestId = null, lyricsShareFontsError = null)
         }
         tasks?.fonts?.cancel(requestId)
@@ -639,12 +662,14 @@ internal fun PlayerState.clearLyricsShareState(): PlayerState {
         lyricsShareFontsRequestId = null,
         lyricsShareFontsError = null,
         selectedLyricsShareFontDisplayName = null,
+        selectedLyricsShareFontFilePath = null,
         selectedLyricsLineIndices = emptySet(),
         shareCardModel = null,
         sharePreviewBytes = null,
         sharePreviewModel = null,
         sharePreviewSelection = emptySet(),
         sharePreviewError = null,
+        sharePreviewOverflow = null,
         isShareRendering = false,
         lyricsSharePreviewRequestId = null,
         isShareSaving = false,
@@ -657,7 +682,7 @@ internal fun PlayerState.clearLyricsShareState(): PlayerState {
 
 private sealed interface ImportedLyricsShareFontOpenResult {
     data object Missing : ImportedLyricsShareFontOpenResult
-    data class Resolved(val displayName: String?) : ImportedLyricsShareFontOpenResult
+    data class Resolved(val displayName: String?, val filePath: String) : ImportedLyricsShareFontOpenResult
 }
 
 private fun parseImportedLyricsShareFontDisplayNameFromPath(path: String): String? {

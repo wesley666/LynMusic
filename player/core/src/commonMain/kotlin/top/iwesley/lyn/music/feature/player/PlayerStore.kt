@@ -136,6 +136,7 @@ data class PlayerState(
     // Kept across share sessions so late persistence/results cannot reclaim a newer user choice.
     val lyricsShareFontChoiceRevision: Long = 0L,
     val selectedLyricsShareFontDisplayName: String? = null,
+    val selectedLyricsShareFontFilePath: String? = null,
     val isLyricsShareFontsLoading: Boolean = false,
     val lyricsShareFontsRequestId: Long? = null,
     val lyricsShareFontsError: UiText? = null,
@@ -145,6 +146,7 @@ data class PlayerState(
     val sharePreviewModel: LyricsShareCardModel? = null,
     val sharePreviewSelection: Set<Int> = emptySet(),
     val sharePreviewError: UiText? = null,
+    val sharePreviewOverflow: UiText? = null,
     val isShareRendering: Boolean = false,
     val lyricsSharePreviewRequestId: Long? = null,
     // Retained after completion/clearing so an older submission cannot reclaim preview state.

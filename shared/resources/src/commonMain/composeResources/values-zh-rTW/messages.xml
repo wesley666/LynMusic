@@ -64,6 +64,7 @@
     <string name="source_delete_failed">刪除音樂源失敗: %1$s</string>
     <string name="playlist_delete_failed">刪除歌單失敗。</string>
     <string name="lyrics_online_fetch_failed">在線歌詞獲取失敗。</string>
+    <string name="lyrics_share_content_too_long">內容過長，請減少選取的歌詞或更換字型</string>
     <string name="lyrics_share_image_generation_failed">生成分享圖片失敗: %1$s</string>
     <string name="source_local_folder_authorization_failed">重新授權本機資料夾失敗: %1$s</string>
     <string name="font_import_failed">字體匯入失敗。</string>

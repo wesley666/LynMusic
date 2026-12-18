@@ -38,6 +38,8 @@ data class LyricsShareSaveResult(
     val message: UiText,
 )
 
+class LyricsShareContentOverflowException : UiTextException(uiText(Res.string.lyrics_share_content_too_long))
+
 interface LyricsSharePlatformService {
     suspend fun buildPreview(model: LyricsShareCardModel): Result<ByteArray>
     suspend fun saveImage(pngBytes: ByteArray, suggestedName: String): Result<LyricsShareSaveResult>

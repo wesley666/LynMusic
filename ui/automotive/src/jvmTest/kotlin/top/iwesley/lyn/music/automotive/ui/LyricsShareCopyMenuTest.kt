@@ -1,6 +1,7 @@
 package top.iwesley.lyn.music.automotive.ui
 
 import top.iwesley.lyn.music.*
+import top.iwesley.lyn.music.core.model.*
 
 import kotlinx.coroutines.test.runTest
 
@@ -15,6 +16,12 @@ class LyricsShareCopyMenuTest {
     @kotlin.test.BeforeTest
     fun selectFixtureLanguage() {
         top.iwesley.lyn.music.core.model.AppLanguageRuntime.update(top.iwesley.lyn.music.core.model.AppLanguage.SimplifiedChinese)
+    }
+
+    @Test
+    fun sharePreviewRemainsInlineEvenWithContent() {
+        val platform = PlatformDescriptor(ANDROID_AUTOMOTIVE_PLATFORM_NAME, PlatformCapabilities(true, true, true, true, false))
+        assertFalse(shouldEnableLyricsShareFullscreen(platform, hasPreviewContent = true))
     }
 
     @Test

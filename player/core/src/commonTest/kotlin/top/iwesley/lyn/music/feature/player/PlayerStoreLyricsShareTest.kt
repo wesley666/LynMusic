@@ -656,6 +656,7 @@ class PlayerStoreLyricsShareTest : UiResourceTest() {
         val state = store.state.value
         assertLocalizedEquals(importedFontKey, state.selectedLyricsShareFontKey)
         assertLocalizedEquals("霞鹜文楷", state.selectedLyricsShareFontDisplayName)
+        assertLocalizedEquals("/tmp/abcdef123456__霞鹜文楷.ttf", state.selectedLyricsShareFontFilePath)
         assertLocalizedEquals(importedFontKey, state.shareCardModel?.fontKey)
         assertLocalizedEquals(importedFontKey, shareService.lastPreviewModel?.fontKey)
         assertLocalizedEquals(importedFontKey, fontPreferencesStore.selectedLyricsShareFontKey.value)

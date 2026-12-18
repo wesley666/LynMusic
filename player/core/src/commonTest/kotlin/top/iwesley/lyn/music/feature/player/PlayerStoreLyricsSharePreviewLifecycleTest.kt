@@ -4,6 +4,39 @@ import kotlin.test.*
 import top.iwesley.lyn.music.core.model.*
 
 class PlayerStoreLyricsSharePreviewLifecycleTest {
+    @Test fun overflowClearsPreviousImageButKeepsTextCopyAndRecoversAfterReducingSelection() = withLyricsShareLifecycle {
+        open()
+        assertTrue(store.state.value.hasFreshSharePreview)
+        val overflow = LyricsShareContentOverflowException()
+        platform.renderException = overflow
+        dispatch(PlayerIntent.ToggleLyricsLineSelection(1))
+        drain()
+        val failed = store.state.value
+        assertEquals(overflow.text, failed.sharePreviewOverflow)
+        assertNull(failed.sharePreviewBytes)
+        assertNull(failed.sharePreviewModel)
+        assertNull(failed.sharePreviewError)
+        assertTrue(failed.sharePreviewSelection.isEmpty())
+        val lines = assertNotNull(failed.shareCardModel).lyricsLines
+        dispatch(PlayerIntent.ClearLyricsShareMessage)
+        assertEquals(overflow.text, store.state.value.sharePreviewOverflow)
+        platform.renderException = null
+        dispatch(PlayerIntent.SaveLyricsShareImage)
+        dispatch(PlayerIntent.CopyLyricsShareImage)
+        dispatch(PlayerIntent.CopyLyricsShareText)
+        drain()
+        assertTrue(platform.saves.isEmpty())
+        assertEquals("text:" + lines.joinToString("\n"), platform.copies.single().input)
+        platform.copies.single().succeed(Unit)
+        dispatch(PlayerIntent.ToggleLyricsLineSelection(1))
+        drain()
+        assertNull(store.state.value.sharePreviewOverflow)
+        assertTrue(store.state.value.hasFreshSharePreview)
+        dispatch(PlayerIntent.SaveLyricsShareImage)
+        drain()
+        assertContentEquals(store.state.value.sharePreviewBytes, platform.saves.single().input.bytes)
+    }
+
     @Test fun olderPreviewSuccessCannotReplaceNewSelectionAndTemplate() = oldPreviewAfterNew(false)
     @Test fun olderPreviewFailureCannotReplaceNewSelectionAndTemplate() = oldPreviewAfterNew(true)
 

@@ -108,6 +108,22 @@ class MobileToolsCompositionTest {
             assertFalse(ui.presentation.isLyricsShareVisible)
         }
     }
+    @Test fun `lyrics sharing overflow disables image actions but keeps text copy`() = onUiThread {
+        Fixture(Page.Share).use { ui ->
+            ui.clickAction(LyricsShareCardSpec.BRAND_TEXT)
+            ui.assertVisible("Close fullscreen preview")
+            ui.playerState = ui.playerState.copy(sharePreviewOverflow = UiText.Raw("Too long"))
+            ui.render()
+            ui.assertVisible("Too long")
+            ui.assertHidden("Close fullscreen preview")
+            ui.assertHidden(LyricsShareCardSpec.BRAND_TEXT)
+            ui.assertDisabled("Save locally")
+            ui.click("Copy")
+            ui.assertDisabled("Copy image")
+            ui.click("Copy text")
+            assertEquals(PlayerIntent.CopyLyricsShareText, ui.playerIntents.last())
+        }
+    }
     private fun onUiThread(block: () -> Unit) {
         var failure: Throwable? = null
         SwingUtilities.invokeAndWait { try { block() } catch (error: Throwable) { failure = error } }
@@ -197,7 +213,7 @@ class MobileToolsCompositionTest {
                 else -> Unit
             }
         }
-        private fun render() {
+        fun render() {
             repeat(24) { Snapshot.sendApplyNotifications(); scene.render(++frame * 16_666_667L).close() }
         }
         private fun nodes(): List<SemanticsNode> {
@@ -206,6 +222,12 @@ class MobileToolsCompositionTest {
         }
         private fun matches(node: SemanticsNode, label: String) = node.config.getOrNull(SemanticsProperties.Text)?.any { it.text == label } == true || node.config.getOrNull(SemanticsProperties.ContentDescription)?.contains(label) == true
         fun assertVisible(label: String) { assertTrue(nodes().any { matches(it, label) }, "Missing $label") }
+        fun assertHidden(label: String) { assertFalse(nodes().any { matches(it, label) }, label) }
+        fun assertDisabled(label: String) {
+            var node = nodes().last { matches(it, label) }
+            while (node.config.getOrNull(SemanticsActions.OnClick) == null) node = requireNotNull(node.parent)
+            assertTrue(SemanticsProperties.Disabled in node.config, label)
+        }
         fun click(label: String) {
             val node = nodes().lastOrNull { matches(it, label) } ?: error("Missing $label; labels=" + nodes().flatMap { it.config.getOrNull(SemanticsProperties.Text).orEmpty() })
             scene.sendPointerEvent(PointerEventType.Press, node.boundsInRoot.center)

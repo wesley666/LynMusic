@@ -64,6 +64,7 @@
     <string name="source_delete_failed">删除音乐源失败: %1$s</string>
     <string name="playlist_delete_failed">删除歌单失败。</string>
     <string name="lyrics_online_fetch_failed">在线歌词获取失败。</string>
+    <string name="lyrics_share_content_too_long">内容过长，请减少选中的歌词或更换字体</string>
     <string name="lyrics_share_image_generation_failed">生成分享图片失败: %1$s</string>
     <string name="source_local_folder_authorization_failed">重新授权本地文件夹失败: %1$s</string>
     <string name="font_import_failed">字体导入失败。</string>

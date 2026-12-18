@@ -8,6 +8,10 @@ import kotlinx.coroutines.launch
 import top.iwesley.lyn.music.core.model.*
 import top.iwesley.lyn.music.resources.*
 
+internal fun Throwable.lyricsShareGenerationError(): UiText =
+    if (this is LyricsShareContentOverflowException) text
+    else uiText(Res.string.lyrics_share_image_generation_failed, uiErrorDetail())
+
 /** Executes captured exports for the Store's lifetime, without reading or changing PlayerState. */
 internal class LyricsShareExportExecutor(
     scope: CoroutineScope,
@@ -56,7 +60,7 @@ internal class LyricsShareExportExecutor(
                 image.bytes ?: platform.buildPreview(image.model).getOrThrow()
             } catch (error: Throwable) {
                 currentCoroutineContext().ensureActive()
-                return uiText(Res.string.lyrics_share_image_generation_failed, error.uiErrorDetail())
+                return error.lyricsShareGenerationError()
             }
         } else null
         // Even a platform renderer that ignores cancellation must not start a write after disposal.
@@ -81,7 +85,7 @@ internal class LyricsShareExportExecutor(
             request.bytes ?: platform.buildPreview(request.model).getOrThrow()
         } catch (error: Throwable) {
             currentCoroutineContext().ensureActive()
-            return uiText(Res.string.lyrics_share_image_generation_failed, error.uiErrorDetail())
+            return error.lyricsShareGenerationError()
         }
         currentCoroutineContext().ensureActive()
         val message = try {

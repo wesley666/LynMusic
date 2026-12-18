@@ -8,6 +8,18 @@ import top.iwesley.lyn.music.resources.*
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class LyricsShareExportExecutorTest {
+    @Test fun overflowDuringExportReturnsTheSpecificPromptAndDoesNotWrite() = withExports {
+        val overflow = LyricsShareContentOverflowException()
+        platform.renderException = overflow
+        executor.submitCopy(imageCopy(1))
+        executor.submitSave(imageSave(2))
+        drain()
+        assertEquals(overflow.text, copied.single().second)
+        assertEquals(overflow.text, saved.single().second)
+        assertTrue(platform.copies.isEmpty())
+        assertTrue(platform.saves.isEmpty())
+    }
+
     @Test fun mixedCopiesWaitForImageRenderAndClipboardCompletion() = withExports {
         platform.renderAutomatically = false
         val image = imageCopy(1)

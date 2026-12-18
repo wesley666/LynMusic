@@ -6,6 +6,64 @@ import top.iwesley.lyn.music.resources.Res
 import top.iwesley.lyn.music.resources.lyrics_image_save_cancelled
 
 class PlayerStoreLyricsShareExportLifecycleTest {
+    @Test fun previewOverflowIsNotRepeatedBySaveOrImageCopy() = checkOverflowOrder(previewFirst = true)
+    @Test fun exportOverflowBeforePreviewDoesNotCreateABanner() = checkOverflowOrder(previewFirst = false)
+
+    private fun checkOverflowOrder(previewFirst: Boolean) = withLyricsShareLifecycle {
+        open()
+        platform.renderAutomatically = false
+        dispatch(PlayerIntent.ToggleLyricsLineSelection(1))
+        drain()
+        val preview = platform.renders.last()
+        dispatch(PlayerIntent.SaveLyricsShareImage)
+        dispatch(PlayerIntent.CopyLyricsShareImage)
+        drain()
+        val overflow = LyricsShareContentOverflowException()
+        if (previewFirst) {
+            preview.fail(overflow)
+            drain()
+        }
+        platform.renders.takeLast(2).forEach { it.fail(overflow) }
+        drain()
+        assertNull(store.state.value.shareMessage)
+        assertFalse(store.state.value.isShareSaving)
+        assertFalse(store.state.value.isShareCopying)
+        if (!previewFirst) {
+            preview.fail(overflow)
+            drain()
+        }
+        assertEquals(overflow.text, store.state.value.sharePreviewOverflow)
+        assertNull(store.state.value.shareMessage)
+        assertTrue(store.state.value.operationNotices.isEmpty())
+    }
+
+    @Test fun delayedExportOverflowCannotWarnAboutAShorterSelection() = withLyricsShareLifecycle {
+        open()
+        platform.renderAutomatically = false
+        dispatch(PlayerIntent.ToggleLyricsLineSelection(1))
+        drain()
+        val preview = platform.renders.last()
+        dispatch(PlayerIntent.SaveLyricsShareImage)
+        dispatch(PlayerIntent.CopyLyricsShareImage)
+        drain()
+        val exports = platform.renders.takeLast(2)
+        preview.fail(LyricsShareContentOverflowException())
+        drain()
+        platform.renderAutomatically = true
+        dispatch(PlayerIntent.ToggleLyricsLineSelection(1))
+        drain()
+        assertTrue(store.state.value.hasFreshSharePreview)
+        exports.forEach { it.fail(LyricsShareContentOverflowException()) }
+        drain()
+        val current = store.state.value
+        assertTrue(current.hasFreshSharePreview)
+        assertNull(current.sharePreviewOverflow)
+        assertNull(current.shareMessage)
+        assertTrue(current.operationNotices.isEmpty())
+        assertFalse(current.isShareSaving)
+        assertFalse(current.isShareCopying)
+    }
+
     @Test fun saveOwnsCapturedPreviewBytesAfterCloseAndTrackChange() = withLyricsShareLifecycle {
         open()
         val preview = assertNotNull(store.state.value.sharePreviewBytes)

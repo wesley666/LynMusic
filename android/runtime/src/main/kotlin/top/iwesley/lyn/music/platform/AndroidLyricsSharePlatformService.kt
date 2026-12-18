@@ -46,6 +46,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.roundToInt
 import org.jetbrains.compose.resources.getDrawableResourceBytes
@@ -58,6 +59,7 @@ import top.iwesley.lyn.music.core.model.LyricsShareCardModel
 import top.iwesley.lyn.music.core.model.GlobalDiagnosticLogger
 import top.iwesley.lyn.music.core.model.LyricsShareArtworkTintSpec
 import top.iwesley.lyn.music.core.model.LyricsShareCardSpec
+import top.iwesley.lyn.music.core.model.LyricsShareContentOverflowException
 import top.iwesley.lyn.music.core.model.LyricsShareFontKind
 import top.iwesley.lyn.music.core.model.LyricsShareFontLibraryPlatformService
 import top.iwesley.lyn.music.core.model.LyricsShareFontOption
@@ -446,7 +448,7 @@ class AndroidLyricsSharePlatformService(
                 LyricsShareCardSpec.FOOTER_TOP_GAP_PX +
                 titleLayout.height +
                 LyricsShareCardSpec.BRAND_TOP_GAP_PX +
-                brandPaint.textSize.toInt() +
+                ceil(max(brandPaint.textSize, brandPaint.descent() - brandPaint.ascent())).toInt() +
                 LyricsShareCardSpec.PAPER_PADDING_BOTTOM_PX
         val fittedLyrics = fitAndroidLyricsLayout(
             text = model.lyricsLines.joinToString("\n"),
@@ -461,17 +463,7 @@ class AndroidLyricsSharePlatformService(
             typeface = importedTypeface,
         )
 
-        val contentHeight =
-            LyricsShareCardSpec.PAPER_PADDING_TOP_PX +
-                LyricsShareCardSpec.ARTWORK_SIZE_PX +
-                LyricsShareCardSpec.LYRICS_TOP_GAP_PX +
-                fittedLyrics.layout.height +
-                LyricsShareCardSpec.FOOTER_TOP_GAP_PX +
-                titleLayout.height +
-                LyricsShareCardSpec.BRAND_TOP_GAP_PX +
-                brandPaint.textSize.toInt() +
-                LyricsShareCardSpec.PAPER_PADDING_BOTTOM_PX
-        val height = (contentHeight + LyricsShareCardSpec.OUTER_PADDING_PX * 2 + LyricsShareCardSpec.SHADOW_OFFSET_PX)
+        val height = (fixedHeight + fittedLyrics.height)
             .coerceIn(LyricsShareCardSpec.LAYOUT_MIN_HEIGHT_PX, LyricsShareCardSpec.LAYOUT_MAX_HEIGHT_PX)
 
         val bitmap = Bitmap.createBitmap(
@@ -549,9 +541,9 @@ class AndroidLyricsSharePlatformService(
         var cursorY = artworkRect.bottom + LyricsShareCardSpec.LYRICS_TOP_GAP_PX
         canvas.save()
         canvas.translate(artworkLeft, cursorY)
-        fittedLyrics.layout.draw(canvas)
+        fittedLyrics.draw(canvas)
         canvas.restore()
-        cursorY += fittedLyrics.layout.height + LyricsShareCardSpec.FOOTER_TOP_GAP_PX
+        cursorY += fittedLyrics.height + LyricsShareCardSpec.FOOTER_TOP_GAP_PX
 
         canvas.save()
         canvas.translate(artworkLeft, cursorY)
@@ -612,7 +604,7 @@ class AndroidLyricsSharePlatformService(
                 LyricsShareArtworkTintSpec.FOOTER_TOP_GAP_PX +
                 titleLayout.height +
                 LyricsShareArtworkTintSpec.BRAND_TOP_GAP_PX +
-                brandPaint.textSize.toInt() +
+                ceil(max(brandPaint.textSize, -brandPaint.ascent())).toInt() +
                 LyricsShareArtworkTintSpec.OUTER_PADDING_PX
         val fittedLyrics = fitAndroidLyricsLayout(
             text = model.lyricsLines.joinToString("\n"),
@@ -626,18 +618,7 @@ class AndroidLyricsSharePlatformService(
             shrinkStep = LyricsShareArtworkTintSpec.LYRICS_FONT_SHRINK_STEP,
             typeface = importedTypeface,
         )
-        val contentHeight =
-            LyricsShareArtworkTintSpec.OUTER_PADDING_PX +
-                LyricsShareArtworkTintSpec.ARTWORK_TOP_GAP_PX +
-                LyricsShareArtworkTintSpec.ARTWORK_SIZE_PX +
-                LyricsShareArtworkTintSpec.LYRICS_TOP_GAP_PX +
-                fittedLyrics.layout.height +
-                LyricsShareArtworkTintSpec.FOOTER_TOP_GAP_PX +
-                titleLayout.height +
-                LyricsShareArtworkTintSpec.BRAND_TOP_GAP_PX +
-                brandPaint.textSize.toInt() +
-                LyricsShareArtworkTintSpec.OUTER_PADDING_PX
-        val height = contentHeight
+        val height = (fixedHeight + fittedLyrics.height)
             .coerceIn(LyricsShareArtworkTintSpec.LAYOUT_MIN_HEIGHT_PX, LyricsShareArtworkTintSpec.LAYOUT_MAX_HEIGHT_PX)
 
             val outputWidthPx = LyricsShareArtworkTintSpec.IMAGE_WIDTH_PX
@@ -701,9 +682,9 @@ class AndroidLyricsSharePlatformService(
                 var cursorY = artworkRect.bottom + LyricsShareArtworkTintSpec.LYRICS_TOP_GAP_PX
                 canvas.save()
                 canvas.translate(artworkLeft, cursorY)
-                fittedLyrics.layout.draw(canvas)
+                fittedLyrics.draw(canvas)
                 canvas.restore()
-                cursorY += fittedLyrics.layout.height + LyricsShareArtworkTintSpec.FOOTER_TOP_GAP_PX
+                cursorY += fittedLyrics.height + LyricsShareArtworkTintSpec.FOOTER_TOP_GAP_PX
 
                 canvas.save()
                 canvas.translate(artworkLeft, cursorY)
@@ -1076,11 +1057,7 @@ half4 main(float2 fragCoord) {
 }
 """
 
-private data class AndroidFittedLyricsLayout(
-    val layout: StaticLayout,
-)
-
-private fun fitAndroidLyricsLayout(
+internal fun fitAndroidLyricsLayout(
     text: String,
     widthPx: Int,
     textColor: Int,
@@ -1091,7 +1068,7 @@ private fun fitAndroidLyricsLayout(
     minFontScale: Float,
     shrinkStep: Float,
     typeface: Typeface?,
-): AndroidFittedLyricsLayout {
+): StaticLayout {
     var fontSizePx = baseFontSizePx
     var lineSpacingExtraPx = baseLineSpacingExtraPx
     val minFontSizePx = (baseFontSizePx * minFontScale).coerceAtLeast(1f)
@@ -1109,23 +1086,20 @@ private fun fitAndroidLyricsLayout(
             alignment = Layout.Alignment.ALIGN_NORMAL,
             lineSpacingExtraPx = lineSpacingExtraPx,
         )
-        if (fixedHeight + layout.height <= maxTotalHeight || fontSizePx <= minFontSizePx) {
-            return AndroidFittedLyricsLayout(layout = layout)
-        }
+        if (fixedHeight + layout.height <= maxTotalHeight) return layout
         val nextFontSizePx = (fontSizePx * shrinkStep).coerceAtLeast(minFontSizePx)
-        if (nextFontSizePx == fontSizePx) {
-            return AndroidFittedLyricsLayout(layout = layout)
-        }
+        if (nextFontSizePx >= fontSizePx) throw LyricsShareContentOverflowException()
         fontSizePx = nextFontSizePx
         lineSpacingExtraPx = (lineSpacingExtraPx * shrinkStep).coerceAtLeast(0f)
     }
 }
 
-private suspend fun resolveAndroidLyricsShareTypeface(
+internal suspend fun resolveAndroidLyricsShareTypeface(
     fontLibraryPlatformService: LyricsShareFontLibraryPlatformService,
     fontKey: String?,
 ): Typeface? {
     val normalizedFontKey = fontKey?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    if (normalizedFontKey.equals("serif", ignoreCase = true)) return Typeface.SERIF
     val fontPath = fontLibraryPlatformService.resolveImportedFontPath(normalizedFontKey).getOrNull()
     if (!fontPath.isNullOrBlank()) {
         return runCatching { Typeface.createFromFile(fontPath) }.getOrNull()

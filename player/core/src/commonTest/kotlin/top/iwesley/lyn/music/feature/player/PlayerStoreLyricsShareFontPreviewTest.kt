@@ -4,6 +4,29 @@ import kotlin.test.*
 import top.iwesley.lyn.music.core.model.*
 
 class PlayerStoreLyricsShareFontPreviewTest {
+    @Test fun selectedFontPathFollowsSelectionAndClearsOnInvalidationOrClose() = withLyricsShareLifecycle {
+        open()
+        val imported = LyricsShareFontOption("imported:abcdef123456", "Custom", fontFilePath = "/fonts/custom.ttf")
+        val system = LyricsShareFontOption("serif", "Serif")
+        platform.fontsAutomatically = false
+        loadFonts()
+        platform.fonts.single().succeed(listOf(system, imported))
+        drain()
+        dispatch(PlayerIntent.LyricsShareFontChanged(imported.fontKey))
+        assertEquals(imported.fontFilePath, store.state.value.selectedLyricsShareFontFilePath)
+        dispatch(PlayerIntent.LyricsShareFontChanged(system.fontKey))
+        assertNull(store.state.value.selectedLyricsShareFontFilePath)
+        dispatch(PlayerIntent.LyricsShareFontChanged(imported.fontKey))
+        dispatch(PlayerIntent.InvalidateLyricsShareFontCache)
+        assertNull(store.state.value.selectedLyricsShareFontFilePath)
+        loadFonts()
+        platform.fonts.last().succeed(listOf(system, imported))
+        drain()
+        assertEquals(imported.fontFilePath, store.state.value.selectedLyricsShareFontFilePath)
+        closeShare()
+        assertNull(store.state.value.selectedLyricsShareFontFilePath)
+    }
+
     // Known P2 regression: these assert the required terminal state, not the current stuck state.
     @Test fun androidFontNormalizationDoesNotLeaveSuccessfulPreviewRunning() = fontArrivesDuringPreview("serif", false)
     @Test fun androidFontNormalizationDoesNotLeaveFailedPreviewRunning() = fontArrivesDuringPreview("serif", true)
