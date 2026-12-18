@@ -53,8 +53,13 @@ import androidx.media3.exoplayer.DecoderReuseEvaluation
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
+import androidx.media3.exoplayer.audio.AudioOutput
+import androidx.media3.exoplayer.audio.AudioOutputProvider
 import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.AudioTrackAudioOutputProvider
 import androidx.media3.exoplayer.audio.DefaultAudioSink
+import androidx.media3.exoplayer.audio.ForwardingAudioOutputProvider
+import androidx.media3.exoplayer.audio.ForwardingAudioSink
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.okhttp.OkHttp
@@ -2687,6 +2692,15 @@ internal class AndroidPlaybackGateway(
     }
 
     private val analyticsListener = object : AnalyticsListener {
+        override fun onAudioTrackInitialized(
+            eventTime: AnalyticsListener.EventTime,
+            audioTrackConfig: AudioSink.AudioTrackConfig,
+        ) {
+            logger.info(PLAYBACK_LOG_TAG) {
+                "audio-track-initialized sampleRate=${audioTrackConfig.sampleRate} encoding=${audioTrackConfig.encoding}"
+            }
+        }
+
         override fun onAudioPositionAdvancing(eventTime: AnalyticsListener.EventTime, playoutStartSystemTimeMs: Long) {
             startupWarmup.onAudioPositionAdvancing()
         }
@@ -3110,6 +3124,7 @@ internal class AndroidPlaybackGateway(
             previousHandler.removeCallbacks(progressTicker)
             progressTickerRunning = false
             previousPlayer.removeListener(playerListener)
+            previousPlayer.removeAnalyticsListener(analyticsListener)
             runCatching { previousPlayer.stop() }
             previousPlayer.release()
 
@@ -3189,6 +3204,7 @@ internal class AndroidPlaybackGateway(
             navidromeSession?.close()
             navidromeSession = null
             mutableNavidromeAwaitingPosition.value = false
+            player.removeAnalyticsListener(analyticsListener)
             player.release()
             currentFnMusicTarget?.stream?.close()
             currentFnMusicTarget = null
@@ -3385,24 +3401,42 @@ internal class AndroidPlaybackGateway(
                 DefaultHttpDataSource.Factory().setAllowCrossProtocolRedirects(true),
             ),
         )
+        lateinit var owner: ExoPlayer
         val renderersFactory = object : DefaultRenderersFactory(context) {
             override fun buildAudioSink(
                 context: Context,
                 enableFloatOutput: Boolean,
                 enableAudioOutputPlaybackParams: Boolean,
-            ): AudioSink = DefaultAudioSink.Builder(context)
-                .setEnableFloatOutput(enableFloatOutput)
-                .setEnableAudioOutputPlaybackParameters(enableAudioOutputPlaybackParams)
-                .setAudioProcessorChain(
-                    AndroidStartupAudioProcessorChain(AndroidAudioWarmupProcessor { startupWarmup.pending }),
-                )
-                .build()
+            ): AudioSink {
+                val provider = AudioTrackAudioOutputProvider.Builder(context).build()
+                val outputs = object : ForwardingAudioOutputProvider(provider) {
+                    override fun getAudioOutput(config: AudioOutputProvider.OutputConfig): AudioOutput {
+                        val output = super.getAudioOutput(config)
+                        // Analytics reports the format but not the session of this particular output.
+                        equalizerController.onAudioTrackInitialized(owner, output.audioSessionId)
+                        return output
+                    }
+                }
+                val sink = DefaultAudioSink.Builder(context)
+                    .setAudioOutputProvider(outputs)
+                    .setEnableFloatOutput(enableFloatOutput)
+                    .setEnableAudioOutputPlaybackParameters(enableAudioOutputPlaybackParams)
+                    .setAudioProcessorChain(
+                        AndroidStartupAudioProcessorChain(AndroidAudioWarmupProcessor { startupWarmup.pending }),
+                    )
+                    .build()
+                // DefaultAudioSink only exposes capabilities for an unwrapped AudioTrack provider.
+                return object : ForwardingAudioSink(sink) {
+                    override fun getAudioCapabilities() = provider.audioCapabilities
+                }
+            }
         }
         renderersFactory.setExtensionRendererMode(
             if (useAndroidExtensionDecoder) DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER
             else DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON,
         )
-        return ExoPlayer.Builder(context, renderersFactory).setMediaSourceFactory(mediaSourceFactory).build()
+        owner = ExoPlayer.Builder(context, renderersFactory).setMediaSourceFactory(mediaSourceFactory).build()
+        return owner
     }
 }
 
