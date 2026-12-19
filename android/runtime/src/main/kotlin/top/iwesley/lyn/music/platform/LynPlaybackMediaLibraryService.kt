@@ -32,6 +32,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collect
@@ -60,6 +61,7 @@ import top.iwesley.lyn.music.data.repository.EmbyPlaybackStatsReporter
 import top.iwesley.lyn.music.data.repository.FnMusicPlaybackStatsReporter
 import top.iwesley.lyn.music.data.repository.LocalPlaybackStatsReporter
 import top.iwesley.lyn.music.data.repository.NavidromePlaybackStatsReporter
+import top.iwesley.lyn.music.data.repository.PlaybackHydrationResult
 import top.iwesley.lyn.music.data.repository.PlaybackRepository
 import top.iwesley.lyn.music.data.repository.effectiveArtworkOverridesByTrackId
 import top.iwesley.lyn.music.data.repository.toDomain
@@ -88,6 +90,15 @@ class LynPlaybackMediaLibraryService : MediaLibraryService() {
         runtime = null
         super.onDestroy()
     }
+}
+
+internal class ServicePlaybackRepository(
+    private val delegate: PlaybackRepository,
+    private val serviceScope: CoroutineScope,
+) : PlaybackRepository by delegate {
+    // Recreating the Activity cancels its wait, not the service's in-flight queue restore.
+    override suspend fun hydratePersistedQueueIfNeeded(): PlaybackHydrationResult =
+        serviceScope.async(Dispatchers.Default) { delegate.hydratePersistedQueueIfNeeded() }.await()
 }
 
 @OptIn(UnstableApi::class)
@@ -305,7 +316,7 @@ private class LynPlaybackServiceRuntime private constructor(
             return LynPlaybackServiceRuntime(
                 service = service,
                 database = database,
-                repository = repository,
+                repository = ServicePlaybackRepository(repository, serviceScope),
                 gateway = gateway,
                 logger = logger,
                 artworkCacheStore = artworkCacheStore,
