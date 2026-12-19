@@ -205,6 +205,15 @@ private fun AutomotivePlaybackPane(
             appDisplayScalePreset = appDisplayScalePreset,
         )
         val pureModePresentation = resolveAutomotivePureModePresentation(isPureMode)
+        val exitPureModeModifier = if (isPureMode) {
+            Modifier.clickable(
+                interactionSource = null,
+                indication = null,
+                onClickLabel = uiString(Res.string.common_back),
+            ) { onPureModeChanged(false) }
+        } else {
+            Modifier
+        }
         val topControlButtonSize = resolveAutomotiveTopControlButtonSize(maxWidth)
         val topControlIconScale = topControlButtonSize / AutomotiveTopControlsSlotHeight
         Column(
@@ -214,7 +223,8 @@ private fun AutomotivePlaybackPane(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(AutomotiveTopControlsSlotHeight),
+                    .height(AutomotiveTopControlsSlotHeight)
+                    .then(exitPureModeModifier),
             ) {
                 if (pureModePresentation.showTopControls) {
                     Row(
@@ -274,7 +284,8 @@ private fun AutomotivePlaybackPane(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(controlsLayout.playButtonSize),
+                    .height(controlsLayout.playButtonSize)
+                    .then(exitPureModeModifier),
                 contentAlignment = Alignment.Center,
             ) {
                 if (pureModePresentation.showPlaybackControls) {
