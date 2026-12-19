@@ -654,7 +654,7 @@ private fun HelpSettingsPane(
 }
 
 @Composable
-private fun LyricsSettingCard(
+private fun GeneralSwitchCard(
     title: String,
     hint: String,
     checked: Boolean,
@@ -781,6 +781,11 @@ private fun GeneralSettingsPane(
                 }
             }
         }
+        GeneralSwitchCard(
+            title = uiString(Res.string.player_keep_screen_on_title),
+            hint = uiString(Res.string.player_keep_screen_on_hint),
+            checked = state.keepScreenOnInPlayer,
+        ) { onSettingsIntent(SettingsIntent.KeepScreenOnInPlayerChanged(it)) }
         if (showMacOsWindowCloseBehaviorSetting) {
             MainShellElevatedCard(shape = RoundedCornerShape(28.dp)) {
                 Row(
@@ -816,14 +821,14 @@ private fun GeneralSettingsPane(
             }
         }
         if (showDesktopLyricsSetting) {
-            LyricsSettingCard(
+            GeneralSwitchCard(
                 title = uiString(Res.string.desktop_lyrics_settings_title),
                 hint = uiString(Res.string.desktop_lyrics_settings_hint),
                 checked = state.showDesktopLyrics,
             ) { onSettingsIntent(SettingsIntent.ShowDesktopLyricsChanged(it)) }
         }
         if (currentPlatformDescriptor.capabilities.supportsNotificationLyrics) {
-            LyricsSettingCard(
+            GeneralSwitchCard(
                 title = uiString(Res.string.notification_lyrics_settings_title),
                 hint = uiString(Res.string.notification_lyrics_settings_hint),
                 checked = state.showNotificationLyrics,

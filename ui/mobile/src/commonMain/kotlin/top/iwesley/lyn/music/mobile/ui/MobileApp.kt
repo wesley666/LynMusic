@@ -584,7 +584,10 @@ fun MobileApp(
                                     presentation.collapse()
                                     details.open(target, fromPlayer = true)
                                 },
-                                modifier = Modifier.fillMaxSize(),
+                                modifier = Modifier.fillMaxSize().keepScreenOnForPlayer(
+                                    expanded = presentation.isExpanded,
+                                    enabled = settingsState.keepScreenOnInPlayer,
+                                ),
                             )
                         }
                         PlayerQueue(

@@ -94,6 +94,8 @@
     <string name="data_location_pending_cleanup_path">Old data awaiting cleanup: %1$s</string>
     <string name="player_startup_fullscreen_title">Open fullscreen player on startup</string>
     <string name="player_startup_fullscreen_hint">Open the fullscreen player after restoring the last song on startup.</string>
+    <string name="player_keep_screen_on_title">Keep screen on in fullscreen player</string>
+    <string name="player_keep_screen_on_hint">Keep the screen on in the fullscreen player so you can read lyrics.</string>
     <string name="player_artwork_style_record">Partially visible record</string>
     <string name="data_location_discard_permanently_action">Permanently discard</string>
     <string name="data_location_discard_confirmation_title">Permanently discard old data?</string>

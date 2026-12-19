@@ -302,6 +302,26 @@ class SettingsStoreTest : UiResourceTest() {
     }
 
     @Test
+    fun keepScreenOnInPlayerRestoresAndUpdatesIndependentlyOfStartup() = runTest {
+        val repository = FakeSettingsRepository()
+        val store = SettingsStore(repository, backgroundScope)
+        assertFalse(store.state.value.keepScreenOnInPlayer)
+
+        store.dispatch(SettingsIntent.KeepScreenOnInPlayerChanged(true))
+        runCurrent()
+        assertTrue(repository.keepScreenOnInPlayer.value)
+        assertTrue(store.state.value.keepScreenOnInPlayer)
+        assertFalse(store.state.value.autoOpenPlayerOnStartup)
+
+        val restored = SettingsStore(repository, backgroundScope)
+        assertTrue(restored.state.value.keepScreenOnInPlayer)
+        restored.dispatch(SettingsIntent.KeepScreenOnInPlayerChanged(false))
+        runCurrent()
+        assertFalse(repository.keepScreenOnInPlayer.value)
+        assertFalse(restored.state.value.keepScreenOnInPlayer)
+    }
+
+    @Test
     fun `notification lyrics work without desktop lyrics permission`() = runTest {
         val repository = FakeSettingsRepository()
         val desktop = FakeDesktopLyricsPlatformService(permission = false)
@@ -2324,6 +2344,7 @@ private class FakeSettingsRepository(
     override val useSambaCache: StateFlow<Boolean> = mutableUseSambaCache.asStateFlow()
     override val showCompactPlayerLyrics: StateFlow<Boolean> = mutableShowCompactPlayerLyrics.asStateFlow()
     override val showNotificationLyrics = MutableStateFlow(false)
+    override val keepScreenOnInPlayer = MutableStateFlow(false)
     override val showDesktopLyrics: StateFlow<Boolean> = mutableShowDesktopLyrics.asStateFlow()
     override val showMenuBarLyricsControls: StateFlow<Boolean> =
         mutableShowMenuBarLyricsControls.asStateFlow()
@@ -2390,6 +2411,10 @@ private class FakeSettingsRepository(
 
     override suspend fun setAutoPlayOnStartup(enabled: Boolean) {
         mutableAutoPlayOnStartup.value = enabled
+    }
+
+    override suspend fun setKeepScreenOnInPlayer(enabled: Boolean) {
+        keepScreenOnInPlayer.value = enabled
     }
 
     override suspend fun setAutoOpenPlayerOnStartup(enabled: Boolean) {

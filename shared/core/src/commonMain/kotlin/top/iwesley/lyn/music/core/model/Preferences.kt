@@ -163,6 +163,12 @@ interface AutoOpenPlayerOnStartupPreferencesStore {
     suspend fun setAutoOpenPlayerOnStartup(enabled: Boolean)
 }
 
+interface KeepScreenOnInPlayerPreferencesStore {
+    val keepScreenOnInPlayer: StateFlow<Boolean>
+
+    suspend fun setKeepScreenOnInPlayer(enabled: Boolean)
+}
+
 interface WindowClosePreferencesStore {
     val minimizeWindowOnClose: StateFlow<Boolean>
 
@@ -244,6 +250,11 @@ object UnsupportedAutoPlayOnStartupPreferencesStore : AutoPlayOnStartupPreferenc
     override suspend fun setAutoPlayOnStartup(enabled: Boolean) {
         mutableAutoPlayOnStartup.value = enabled
     }
+}
+
+object UnsupportedKeepScreenOnInPlayerPreferencesStore : KeepScreenOnInPlayerPreferencesStore {
+    override val keepScreenOnInPlayer: StateFlow<Boolean> = MutableStateFlow(false)
+    override suspend fun setKeepScreenOnInPlayer(enabled: Boolean) = Unit
 }
 
 object UnsupportedAutoOpenPlayerOnStartupPreferencesStore : AutoOpenPlayerOnStartupPreferencesStore {

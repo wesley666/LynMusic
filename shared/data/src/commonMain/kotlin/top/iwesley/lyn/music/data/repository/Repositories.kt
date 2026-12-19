@@ -39,6 +39,7 @@ import top.iwesley.lyn.music.core.model.AudioTagSnapshot
 import top.iwesley.lyn.music.core.model.ArtworkCacheStore
 import top.iwesley.lyn.music.core.model.Artist
 import top.iwesley.lyn.music.core.model.AutoOpenPlayerOnStartupPreferencesStore
+import top.iwesley.lyn.music.core.model.KeepScreenOnInPlayerPreferencesStore
 import top.iwesley.lyn.music.core.model.AutoPlayOnStartupPreferencesStore
 import top.iwesley.lyn.music.core.model.AppDisplayPreferencesStore
 import top.iwesley.lyn.music.core.model.AppDisplayScalePreset
@@ -115,6 +116,7 @@ import top.iwesley.lyn.music.core.model.UnsupportedAudioTagGateway
 import top.iwesley.lyn.music.core.model.UnsupportedOfflineDownloadGateway
 import top.iwesley.lyn.music.core.model.UnsupportedAppDisplayPreferencesStore
 import top.iwesley.lyn.music.core.model.UnsupportedAutoOpenPlayerOnStartupPreferencesStore
+import top.iwesley.lyn.music.core.model.UnsupportedKeepScreenOnInPlayerPreferencesStore
 import top.iwesley.lyn.music.core.model.UnsupportedAutoPlayOnStartupPreferencesStore
 import top.iwesley.lyn.music.core.model.UnsupportedCompactPlayerLyricsPreferencesStore
 import top.iwesley.lyn.music.core.model.UnsupportedDesktopLyricsPreferencesStore
@@ -602,6 +604,7 @@ interface SettingsRepository : PlayerToolbarPreferencesStore {
     val showMenuBarLyricsControls: StateFlow<Boolean>
     val autoPlayOnStartup: StateFlow<Boolean>
     val autoOpenPlayerOnStartup: StateFlow<Boolean>
+    val keepScreenOnInPlayer: StateFlow<Boolean>
     val minimizeWindowOnClose: StateFlow<Boolean>
     val appDisplayScalePreset: StateFlow<AppDisplayScalePreset>
     val navidromeWifiAudioQuality: StateFlow<NavidromeAudioQuality>
@@ -623,6 +626,7 @@ interface SettingsRepository : PlayerToolbarPreferencesStore {
     suspend fun setShowMenuBarLyricsControls(enabled: Boolean)
     suspend fun setAutoPlayOnStartup(enabled: Boolean)
     suspend fun setAutoOpenPlayerOnStartup(enabled: Boolean)
+    suspend fun setKeepScreenOnInPlayer(enabled: Boolean)
     suspend fun setMinimizeWindowOnClose(enabled: Boolean)
     suspend fun setAppDisplayScalePreset(preset: AppDisplayScalePreset)
     suspend fun setNavidromeWifiAudioQuality(quality: NavidromeAudioQuality)
@@ -2804,6 +2808,8 @@ class DefaultSettingsRepository(
         UnsupportedAutoPlayOnStartupPreferencesStore,
     private val autoOpenPlayerOnStartupPreferencesStore: AutoOpenPlayerOnStartupPreferencesStore =
         UnsupportedAutoOpenPlayerOnStartupPreferencesStore,
+    private val keepScreenOnInPlayerPreferencesStore: KeepScreenOnInPlayerPreferencesStore =
+        UnsupportedKeepScreenOnInPlayerPreferencesStore,
     private val windowClosePreferencesStore: WindowClosePreferencesStore =
         UnsupportedWindowClosePreferencesStore,
     private val navidromeAudioQualityPreferencesStore: NavidromeAudioQualityPreferencesStore =
@@ -2835,6 +2841,8 @@ class DefaultSettingsRepository(
         autoPlayOnStartupPreferencesStore.autoPlayOnStartup
     override val autoOpenPlayerOnStartup: StateFlow<Boolean> =
         autoOpenPlayerOnStartupPreferencesStore.autoOpenPlayerOnStartup
+    override val keepScreenOnInPlayer: StateFlow<Boolean> =
+        keepScreenOnInPlayerPreferencesStore.keepScreenOnInPlayer
     override val minimizeWindowOnClose: StateFlow<Boolean> =
         windowClosePreferencesStore.minimizeWindowOnClose
     override val appDisplayScalePreset: StateFlow<AppDisplayScalePreset> =
@@ -2906,6 +2914,10 @@ class DefaultSettingsRepository(
 
     override suspend fun setAutoOpenPlayerOnStartup(enabled: Boolean) {
         autoOpenPlayerOnStartupPreferencesStore.setAutoOpenPlayerOnStartup(enabled)
+    }
+
+    override suspend fun setKeepScreenOnInPlayer(enabled: Boolean) {
+        keepScreenOnInPlayerPreferencesStore.setKeepScreenOnInPlayer(enabled)
     }
 
     override suspend fun setMinimizeWindowOnClose(enabled: Boolean) {

@@ -94,6 +94,7 @@ data class SettingsState(
     val showMenuBarLyricsControls: Boolean = false,
     val autoPlayOnStartup: Boolean = false,
     val autoOpenPlayerOnStartup: Boolean = false,
+    val keepScreenOnInPlayer: Boolean = false,
     val minimizeWindowOnClose: Boolean = DEFAULT_MINIMIZE_WINDOW_ON_CLOSE,
     val appDisplayScalePreset: AppDisplayScalePreset = AppDisplayScalePreset.Default,
     val navidromeWifiAudioQuality: NavidromeAudioQuality = NavidromeAudioQuality.Original,
@@ -159,6 +160,7 @@ sealed interface SettingsIntent {
     data object RecheckDesktopLyricsPermission : SettingsIntent
     data class AutoPlayOnStartupChanged(val value: Boolean) : SettingsIntent
     data class AutoOpenPlayerOnStartupChanged(val value: Boolean) : SettingsIntent
+    data class KeepScreenOnInPlayerChanged(val value: Boolean) : SettingsIntent
     data class MinimizeWindowOnCloseChanged(
         val value: Boolean,
         val revision: Long = 0L,
@@ -261,6 +263,7 @@ class SettingsStore(
     initialState = SettingsState(
         appLanguage = repository.appLanguage.value,
         autoOpenPlayerOnStartup = repository.autoOpenPlayerOnStartup.value,
+        keepScreenOnInPlayer = repository.keepScreenOnInPlayer.value,
         minimizeWindowOnClose = repository.minimizeWindowOnClose.value,
         playerArtworkStyle = repository.playerArtworkStyle.value,
         playerToolbar = repository.playerToolbar.value,
@@ -365,6 +368,11 @@ class SettingsStore(
         scope.launch {
             repository.autoOpenPlayerOnStartup.collect { enabled ->
                 updateState { state -> state.copy(autoOpenPlayerOnStartup = enabled) }
+            }
+        }
+        scope.launch {
+            repository.keepScreenOnInPlayer.collect { enabled ->
+                updateState { state -> state.copy(keepScreenOnInPlayer = enabled) }
             }
         }
         scope.launch {
@@ -612,6 +620,10 @@ class SettingsStore(
             is SettingsIntent.AutoOpenPlayerOnStartupChanged -> {
                 repository.setAutoOpenPlayerOnStartup(intent.value)
                 updateState { it.copy(autoOpenPlayerOnStartup = intent.value) }
+            }
+
+            is SettingsIntent.KeepScreenOnInPlayerChanged -> {
+                repository.setKeepScreenOnInPlayer(intent.value)
             }
 
             is SettingsIntent.MinimizeWindowOnCloseChanged -> {

@@ -106,6 +106,7 @@ import top.iwesley.lyn.music.cast.upnp.android.AndroidUpnpCastGateway
 import top.iwesley.lyn.music.core.model.AndroidDiagnosticLogger
 import top.iwesley.lyn.music.core.model.AppDisplayPreferencesStore
 import top.iwesley.lyn.music.core.model.AutoOpenPlayerOnStartupPreferencesStore
+import top.iwesley.lyn.music.core.model.KeepScreenOnInPlayerPreferencesStore
 import top.iwesley.lyn.music.core.model.AppDisplayScalePreset
 import top.iwesley.lyn.music.core.model.AudioTagGateway
 import top.iwesley.lyn.music.core.model.AudioTagPatch
@@ -427,6 +428,7 @@ private fun createAndroidRuntimeGraph(
                 notificationLyricsPreferencesStore = appPreferencesStore,
                 autoPlayOnStartupPreferencesStore = appPreferencesStore,
                 autoOpenPlayerOnStartupPreferencesStore = appPreferencesStore,
+                keepScreenOnInPlayerPreferencesStore = appPreferencesStore,
                 navidromeAudioQualityPreferencesStore = appPreferencesStore,
                 playbackDecoderPreferencesStore = appPreferencesStore,
                 playerArtworkStylePreferencesStore = appPreferencesStore,
@@ -730,7 +732,7 @@ internal class AndroidAppPreferencesStore(
     NavidromeAudioQualityPreferencesStore, LibrarySourceFilterPreferencesStore,
     LyricsShareFontPreferencesStore, PlayerLyricsStylePreferencesStore, PlaybackDecoderPreferencesStore, PlayerArtworkStylePreferencesStore,
     PlayerToolbarPreferencesStore,
-    AndroidEqualizerPreferencesStore, AutoOpenPlayerOnStartupPreferencesStore {
+    AndroidEqualizerPreferencesStore, AutoOpenPlayerOnStartupPreferencesStore, KeepScreenOnInPlayerPreferencesStore {
     private val preferences: SharedPreferences =
         context.getSharedPreferences("lynmusic.settings", Context.MODE_PRIVATE)
     private val sourceFilterMutex = Mutex()
@@ -763,6 +765,9 @@ internal class AndroidAppPreferencesStore(
     )
     private val mutableAutoOpenPlayerOnStartup = MutableStateFlow(
         preferences.getBoolean(KEY_AUTO_OPEN_PLAYER_ON_STARTUP, false),
+    )
+    private val mutableKeepScreenOnInPlayer = MutableStateFlow(
+        preferences.getBoolean(KEY_KEEP_SCREEN_ON_IN_PLAYER, false),
     )
     private val mutableUseAndroidExtensionDecoder = MutableStateFlow(
         preferences.getBoolean(
@@ -885,6 +890,8 @@ internal class AndroidAppPreferencesStore(
     override val autoPlayOnStartup: StateFlow<Boolean> = mutableAutoPlayOnStartup.asStateFlow()
     override val autoOpenPlayerOnStartup: StateFlow<Boolean> =
         mutableAutoOpenPlayerOnStartup.asStateFlow()
+    override val keepScreenOnInPlayer: StateFlow<Boolean> =
+        mutableKeepScreenOnInPlayer.asStateFlow()
     override val useAndroidExtensionDecoder: StateFlow<Boolean> =
         mutableUseAndroidExtensionDecoder.asStateFlow()
     override val playerArtworkStyle: StateFlow<PlayerArtworkStyle> = mutablePlayerArtworkStyle.asStateFlow()
@@ -976,6 +983,11 @@ internal class AndroidAppPreferencesStore(
     override suspend fun setAutoOpenPlayerOnStartup(enabled: Boolean) {
         preferences.edit().putBoolean(KEY_AUTO_OPEN_PLAYER_ON_STARTUP, enabled).apply()
         mutableAutoOpenPlayerOnStartup.value = enabled
+    }
+
+    override suspend fun setKeepScreenOnInPlayer(enabled: Boolean) {
+        preferences.edit().putBoolean(KEY_KEEP_SCREEN_ON_IN_PLAYER, enabled).apply()
+        mutableKeepScreenOnInPlayer.value = enabled
     }
 
     override suspend fun setUseAndroidExtensionDecoder(enabled: Boolean) {
@@ -3631,6 +3643,7 @@ private const val KEY_DESKTOP_LYRICS_POSITION_Y = "desktop_lyrics_position_y"
 private const val KEY_DESKTOP_LYRICS_POSITION_DISPLAY_ID = "desktop_lyrics_position_display_id"
 private const val KEY_AUTO_PLAY_ON_STARTUP = "auto_play_on_startup"
 private const val KEY_AUTO_OPEN_PLAYER_ON_STARTUP = "auto_open_player_on_startup"
+private const val KEY_KEEP_SCREEN_ON_IN_PLAYER = "keep_screen_on_in_player"
 private const val KEY_ANDROID_EXTENSION_DECODER_ENABLED = "android_extension_decoder_enabled"
 private const val KEY_PLAYER_ARTWORK_STYLE = "player_artwork_style"
 private const val KEY_PLAYER_TOOLBAR_MODE = "player_toolbar_mode"
