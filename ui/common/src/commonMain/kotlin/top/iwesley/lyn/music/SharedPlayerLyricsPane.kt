@@ -22,7 +22,14 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.LayerOutsets
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -245,7 +252,8 @@ fun SharedPlayerLyricsPane(
                             .align(Alignment.TopCenter)
                             .fillMaxHeight()
                             .widthIn(max = lyricsMaxWidth)
-                            .fillMaxWidth(),
+                            .fillMaxWidth()
+                            .fadeLyricsEdges(),
                         state = listState,
                         contentPadding = PaddingValues(vertical = centerPadding),
                         verticalArrangement = Arrangement.spacedBy(lyricsLineSpacing),
@@ -362,6 +370,31 @@ fun SharedPlayerLyricsPane(
         }
     }
 }
+
+// Preserve LazyColumn's horizontal drawing space for scaled lyrics.
+private val lyricsLayerOutsets = LayerOutsets(vertical = 0.dp, horizontal = 30.dp)
+
+private fun Modifier.fadeLyricsEdges(): Modifier =
+    graphicsLayer {
+        compositingStrategy = CompositingStrategy.Offscreen
+        outsets = lyricsLayerOutsets
+    }
+        .drawWithCache {
+            val extra = lyricsLayerOutsets.left.roundToPx().toFloat()
+            val maskOrigin = Offset(-extra, 0f)
+            val maskSize = Size(size.width + 2 * extra, size.height)
+            val edge = minOf(0.1f, 48.dp.toPx() / size.height.coerceAtLeast(1f))
+            val mask = Brush.verticalGradient(
+                0f to Color.Transparent,
+                edge to Color.White,
+                (1f - edge) to Color.White,
+                1f to Color.Transparent,
+            )
+            onDrawWithContent {
+                drawContent()
+                drawRect(brush = mask, topLeft = maskOrigin, size = maskSize, blendMode = BlendMode.DstIn)
+            }
+        }
 
 @Composable
 private fun PlayerLyricsSeekTimeButton(
