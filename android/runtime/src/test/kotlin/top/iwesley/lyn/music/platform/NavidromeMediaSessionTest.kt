@@ -272,6 +272,66 @@ class NavidromeMediaSessionTest {
         assertEquals(Player.STATE_READY, ordinary.player.playbackState)
     }
 
+    @Test fun notificationLyricsOnlyChangeDynamicMetadataAndFollowPausedSeek() = runTest {
+        val f = Fixture(backgroundScope)
+        val track = f.snapshots.value.currentTrack!!.copy(artistName = "Artist", artworkLocator = "cover.jpg")
+        val next = track.copy(id = "next", title = "Next")
+        f.snapshots.value = f.snapshots.value.copy(queue = listOf(track, next))
+        runCurrent()
+        val player = f.player
+        val originalItem = player.currentMediaItem
+        val artwork = assertNotNull(player.mediaMetadata.artworkUri)
+        val lyrics = LyricsDocument(listOf(LyricsLine(20_000, "One"), LyricsLine(50_000, "Two")), sourceId = "test", rawPayload = "")
+        f.lyrics.value = PlaybackLyrics(f.snapshots.value.lyricsRequestKey(), lyrics)
+        runCurrent()
+        assertEquals("One", player.mediaMetadata.title)
+        assertEquals("Song · Artist", player.mediaMetadata.artist)
+        assertEquals("Song", player.playlistMetadata.title)
+        assertEquals("Song", player.currentMediaItem?.mediaMetadata?.title)
+        assertEquals("Next", player.getMediaItemAt(1).mediaMetadata.title)
+        assertFalse(player.playWhenReady)
+
+        val updates = mutableListOf<String>()
+        player.addListener(object : Player.Listener {
+            override fun onMediaMetadataChanged(mediaMetadata: androidx.media3.common.MediaMetadata) {
+                updates += mediaMetadata.title.toString()
+            }
+        })
+        f.snapshots.value = f.snapshots.value.copy(positionMs = 46_000, isPlaying = true)
+        runCurrent()
+        assertTrue(updates.isEmpty())
+        f.snapshots.value = f.snapshots.value.copy(positionMs = 52_000, isPlaying = false)
+        runCurrent()
+        assertEquals(listOf("Two"), updates)
+        assertEquals(artwork, player.mediaMetadata.artworkUri)
+        assertEquals(originalItem, player.currentMediaItem)
+        assertEquals(52_000, player.currentPosition)
+        f.lyrics.value = PlaybackLyrics()
+        runCurrent()
+        assertEquals("Song", player.mediaMetadata.title)
+        assertEquals("Artist", player.mediaMetadata.artist)
+    }
+
+    @Test fun notificationLyricsNeverFollowThePreviousTrackOrAnOldStreamTitle() = runTest {
+        val f = Fixture(backgroundScope)
+        val initial = f.snapshots.value
+        val document = LyricsDocument(listOf(LyricsLine(0, "Lyrics")), sourceId = "test", rawPayload = "")
+        val old = PlaybackLyrics(initial.lyricsRequestKey(), document)
+        f.lyrics.value = old
+        runCurrent()
+        assertEquals("Lyrics", f.player.mediaMetadata.title)
+        assertEquals("Song", f.player.mediaMetadata.artist)
+        f.snapshots.value = initial.copy(metadataTitle = "Stream update")
+        runCurrent()
+        assertEquals("Stream update", f.player.mediaMetadata.title)
+        f.snapshots.value = initial.copy(queue = listOf(initial.currentTrack!!.copy(id = "new", title = "Next")))
+        runCurrent()
+        assertEquals("Next", f.player.mediaMetadata.title)
+        f.lyrics.value = old.copy(document = document.copy(offsetMs = 100))
+        runCurrent()
+        assertEquals("Next", f.player.mediaMetadata.title)
+    }
+
     private class Fixture(scope: CoroutineScope, playing: Boolean = false, awaitingPosition: Boolean = false,
                           navidrome: Boolean = true) {
         private val track = Track("song", "nav", "Song", durationMs = 120_000,
@@ -291,9 +351,10 @@ class NavidromeMediaSessionTest {
         private val artwork = object : ArtworkCacheStore {
             override suspend fun cache(locator: String, cacheKey: String, policy: ArtworkWritePolicy): ArtworkCacheResult? = null
         }
+        val lyrics = MutableStateFlow(PlaybackLyrics())
         val player = LynMediaSessionPlayer(native, scope, repository, NoopDiagnosticLogger, artwork,
             playFromMediaId = {}, navidromeBufferPositionMs = { 50_000L.takeIf { navidrome } },
-            navidromeAwaitingPosition = this.awaitingPosition)
+            navidromeAwaitingPosition = this.awaitingPosition, notificationLyrics = lyrics)
     }
 
     private class NativePlayer : SimpleBasePlayer(Looper.getMainLooper()) {

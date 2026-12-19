@@ -87,6 +87,7 @@ class ServicePlaybackRepositoryTest {
         val repository = ServicePlaybackRepository(
             DefaultPlaybackRepository(database, gateway, preferences, serviceScope, hydrateImmediately = false),
             serviceScope,
+            MutableStateFlow(PlaybackLyrics()),
         )
         try {
             database.playbackQueueSnapshotDao().upsert(

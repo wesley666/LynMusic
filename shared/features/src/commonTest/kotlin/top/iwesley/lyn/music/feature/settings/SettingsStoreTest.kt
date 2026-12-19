@@ -302,6 +302,26 @@ class SettingsStoreTest : UiResourceTest() {
     }
 
     @Test
+    fun `notification lyrics work without desktop lyrics permission`() = runTest {
+        val repository = FakeSettingsRepository()
+        val desktop = FakeDesktopLyricsPlatformService(permission = false)
+        val scope = CoroutineScope(StandardTestDispatcher(testScheduler) + SupervisorJob())
+        val store = SettingsStore(repository, scope, desktopLyricsPlatformService = desktop)
+        advanceUntilIdle()
+        assertFalse(store.state.value.showNotificationLyrics)
+        store.dispatch(SettingsIntent.ShowNotificationLyricsChanged(true))
+        advanceUntilIdle()
+        assertTrue(repository.showNotificationLyrics.value)
+        assertTrue(store.state.value.showNotificationLyrics)
+        assertFalse(store.state.value.showDesktopLyrics)
+        assertTrue(desktop.enabledCalls.isEmpty())
+        repository.setShowNotificationLyrics(false)
+        advanceUntilIdle()
+        assertFalse(store.state.value.showNotificationLyrics)
+        scope.cancel()
+    }
+
+    @Test
     fun `desktop lyrics toggle writes repository when permission is available`() = runTest {
         val repository = FakeSettingsRepository()
         val desktopLyricsService = FakeDesktopLyricsPlatformService(permission = true)
@@ -2303,6 +2323,7 @@ private class FakeSettingsRepository(
     override val lyricsSources: Flow<List<LyricsSourceDefinition>> = mutableSources.asStateFlow()
     override val useSambaCache: StateFlow<Boolean> = mutableUseSambaCache.asStateFlow()
     override val showCompactPlayerLyrics: StateFlow<Boolean> = mutableShowCompactPlayerLyrics.asStateFlow()
+    override val showNotificationLyrics = MutableStateFlow(false)
     override val showDesktopLyrics: StateFlow<Boolean> = mutableShowDesktopLyrics.asStateFlow()
     override val showMenuBarLyricsControls: StateFlow<Boolean> =
         mutableShowMenuBarLyricsControls.asStateFlow()
@@ -2353,6 +2374,10 @@ private class FakeSettingsRepository(
 
     override suspend fun setShowCompactPlayerLyrics(enabled: Boolean) {
         mutableShowCompactPlayerLyrics.value = enabled
+    }
+
+    override suspend fun setShowNotificationLyrics(enabled: Boolean) {
+        showNotificationLyrics.value = enabled
     }
 
     override suspend fun setShowDesktopLyrics(enabled: Boolean) {

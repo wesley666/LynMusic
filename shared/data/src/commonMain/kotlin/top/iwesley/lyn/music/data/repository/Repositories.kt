@@ -44,6 +44,7 @@ import top.iwesley.lyn.music.core.model.AppDisplayPreferencesStore
 import top.iwesley.lyn.music.core.model.AppDisplayScalePreset
 import top.iwesley.lyn.music.core.model.CompactPlayerLyricsPreferencesStore
 import top.iwesley.lyn.music.core.model.DesktopLyricsPreferencesStore
+import top.iwesley.lyn.music.core.model.NotificationLyricsPreferencesStore
 import top.iwesley.lyn.music.core.model.DesktopVlcPreferencesStore
 import top.iwesley.lyn.music.core.model.DiagnosticLogger
 import top.iwesley.lyn.music.core.model.ImportIndexState
@@ -117,6 +118,7 @@ import top.iwesley.lyn.music.core.model.UnsupportedAutoOpenPlayerOnStartupPrefer
 import top.iwesley.lyn.music.core.model.UnsupportedAutoPlayOnStartupPreferencesStore
 import top.iwesley.lyn.music.core.model.UnsupportedCompactPlayerLyricsPreferencesStore
 import top.iwesley.lyn.music.core.model.UnsupportedDesktopLyricsPreferencesStore
+import top.iwesley.lyn.music.core.model.UnsupportedNotificationLyricsPreferencesStore
 import top.iwesley.lyn.music.core.model.UnsupportedMenuBarLyricsControlsPreferencesStore
 import top.iwesley.lyn.music.core.model.UnsupportedNavidromeAudioQualityPreferencesStore
 import top.iwesley.lyn.music.core.model.UnsupportedSameNameLyricsFileGateway
@@ -596,6 +598,7 @@ interface SettingsRepository : PlayerToolbarPreferencesStore {
     val useSambaCache: StateFlow<Boolean>
     val showCompactPlayerLyrics: StateFlow<Boolean>
     val showDesktopLyrics: StateFlow<Boolean>
+    val showNotificationLyrics: StateFlow<Boolean>
     val showMenuBarLyricsControls: StateFlow<Boolean>
     val autoPlayOnStartup: StateFlow<Boolean>
     val autoOpenPlayerOnStartup: StateFlow<Boolean>
@@ -616,6 +619,7 @@ interface SettingsRepository : PlayerToolbarPreferencesStore {
     suspend fun setUseSambaCache(enabled: Boolean)
     suspend fun setShowCompactPlayerLyrics(enabled: Boolean)
     suspend fun setShowDesktopLyrics(enabled: Boolean)
+    suspend fun setShowNotificationLyrics(enabled: Boolean)
     suspend fun setShowMenuBarLyricsControls(enabled: Boolean)
     suspend fun setAutoPlayOnStartup(enabled: Boolean)
     suspend fun setAutoOpenPlayerOnStartup(enabled: Boolean)
@@ -2792,6 +2796,8 @@ class DefaultSettingsRepository(
         UnsupportedCompactPlayerLyricsPreferencesStore,
     private val desktopLyricsPreferencesStore: DesktopLyricsPreferencesStore =
         UnsupportedDesktopLyricsPreferencesStore,
+    private val notificationLyricsPreferencesStore: NotificationLyricsPreferencesStore =
+        UnsupportedNotificationLyricsPreferencesStore,
     private val menuBarLyricsControlsPreferencesStore: MenuBarLyricsControlsPreferencesStore =
         UnsupportedMenuBarLyricsControlsPreferencesStore,
     private val autoPlayOnStartupPreferencesStore: AutoPlayOnStartupPreferencesStore =
@@ -2821,6 +2827,8 @@ class DefaultSettingsRepository(
         compactPlayerLyricsPreferencesStore.showCompactPlayerLyrics
     override val showDesktopLyrics: StateFlow<Boolean> =
         desktopLyricsPreferencesStore.showDesktopLyrics
+    override val showNotificationLyrics: StateFlow<Boolean> =
+        notificationLyricsPreferencesStore.showNotificationLyrics
     override val showMenuBarLyricsControls: StateFlow<Boolean> =
         menuBarLyricsControlsPreferencesStore.showMenuBarLyricsControls
     override val autoPlayOnStartup: StateFlow<Boolean> =
@@ -2882,6 +2890,10 @@ class DefaultSettingsRepository(
 
     override suspend fun setShowDesktopLyrics(enabled: Boolean) {
         desktopLyricsPreferencesStore.setShowDesktopLyrics(enabled)
+    }
+
+    override suspend fun setShowNotificationLyrics(enabled: Boolean) {
+        notificationLyricsPreferencesStore.setShowNotificationLyrics(enabled)
     }
 
     override suspend fun setShowMenuBarLyricsControls(enabled: Boolean) {

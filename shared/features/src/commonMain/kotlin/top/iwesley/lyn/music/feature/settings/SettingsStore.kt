@@ -90,6 +90,7 @@ data class SettingsState(
     val useSambaCache: Boolean = false,
     val showCompactPlayerLyrics: Boolean = false,
     val showDesktopLyrics: Boolean = false,
+    val showNotificationLyrics: Boolean = false,
     val showMenuBarLyricsControls: Boolean = false,
     val autoPlayOnStartup: Boolean = false,
     val autoOpenPlayerOnStartup: Boolean = false,
@@ -153,6 +154,7 @@ sealed interface SettingsIntent {
     data class UseSambaCacheChanged(val value: Boolean) : SettingsIntent
     data class ShowCompactPlayerLyricsChanged(val value: Boolean) : SettingsIntent
     data class ShowDesktopLyricsChanged(val value: Boolean) : SettingsIntent
+    data class ShowNotificationLyricsChanged(val value: Boolean) : SettingsIntent
     data class ShowMenuBarLyricsControlsChanged(val value: Boolean) : SettingsIntent
     data object RecheckDesktopLyricsPermission : SettingsIntent
     data class AutoPlayOnStartupChanged(val value: Boolean) : SettingsIntent
@@ -319,6 +321,11 @@ class SettingsStore(
         scope.launch {
             repository.showCompactPlayerLyrics.collect { enabled ->
                 updateState { state -> state.copy(showCompactPlayerLyrics = enabled) }
+            }
+        }
+        scope.launch {
+            repository.showNotificationLyrics.collect { enabled ->
+                updateState { it.copy(showNotificationLyrics = enabled) }
             }
         }
         scope.launch {
@@ -579,6 +586,10 @@ class SettingsStore(
             is SettingsIntent.ShowCompactPlayerLyricsChanged -> {
                 repository.setShowCompactPlayerLyrics(intent.value)
                 updateState { it.copy(showCompactPlayerLyrics = intent.value) }
+            }
+
+            is SettingsIntent.ShowNotificationLyricsChanged -> {
+                repository.setShowNotificationLyrics(intent.value)
             }
 
             is SettingsIntent.ShowDesktopLyricsChanged -> {

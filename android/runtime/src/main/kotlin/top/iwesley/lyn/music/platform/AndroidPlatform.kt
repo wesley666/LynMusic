@@ -116,6 +116,7 @@ import top.iwesley.lyn.music.core.model.DEFAULT_SAMBA_PORT
 import top.iwesley.lyn.music.core.model.DesktopLyricsPosition
 import top.iwesley.lyn.music.core.model.DesktopLyricsPositionPreferencesStore
 import top.iwesley.lyn.music.core.model.DesktopLyricsPreferencesStore
+import top.iwesley.lyn.music.core.model.NotificationLyricsPreferencesStore
 import top.iwesley.lyn.music.core.model.DiagnosticLogger
 import top.iwesley.lyn.music.core.model.EmbyCredential
 import top.iwesley.lyn.music.core.model.EmbySourceDraft
@@ -384,6 +385,7 @@ private fun createAndroidRuntimeGraph(
             supportsAppDisplayScaleAdjustment = true,
             supportsAndroidExtensionDecoder = true,
             supportsDesktopLyrics = true,
+            supportsNotificationLyrics = platformName == ANDROID_PLATFORM_NAME || platformName == ANDROID_AUTOMOTIVE_PLATFORM_NAME,
             supportsEqualizer = platformName.supportsAndroidEqualizer(),
             supportsPlaybackBackgroundArtworkBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S,
             supportsSystemLocalFolderPicker = canResolveOpenDocumentTree(context),
@@ -422,6 +424,7 @@ private fun createAndroidRuntimeGraph(
                 appDisplayPreferencesStore = appPreferencesStore,
                 compactPlayerLyricsPreferencesStore = appPreferencesStore,
                 desktopLyricsPreferencesStore = appPreferencesStore,
+                notificationLyricsPreferencesStore = appPreferencesStore,
                 autoPlayOnStartupPreferencesStore = appPreferencesStore,
                 autoOpenPlayerOnStartupPreferencesStore = appPreferencesStore,
                 navidromeAudioQualityPreferencesStore = appPreferencesStore,
@@ -723,7 +726,7 @@ internal class AndroidCredentialStore(
 internal class AndroidAppPreferencesStore(
     context: Context,
 ) : AppLanguagePreferencesStore, PlaybackPreferencesStore, SambaCachePreferencesStore, ThemePreferencesStore, AppDisplayPreferencesStore,
-    CompactPlayerLyricsPreferencesStore, DesktopLyricsPreferencesStore, DesktopLyricsPositionPreferencesStore,
+    CompactPlayerLyricsPreferencesStore, DesktopLyricsPreferencesStore, NotificationLyricsPreferencesStore, DesktopLyricsPositionPreferencesStore,
     NavidromeAudioQualityPreferencesStore, LibrarySourceFilterPreferencesStore,
     LyricsShareFontPreferencesStore, PlayerLyricsStylePreferencesStore, PlaybackDecoderPreferencesStore, PlayerArtworkStylePreferencesStore,
     PlayerToolbarPreferencesStore,
@@ -750,6 +753,9 @@ internal class AndroidAppPreferencesStore(
     )
     private val mutableShowDesktopLyrics = MutableStateFlow(
         preferences.getBoolean(KEY_SHOW_DESKTOP_LYRICS, false),
+    )
+    private val mutableShowNotificationLyrics = MutableStateFlow(
+        preferences.getBoolean(KEY_SHOW_NOTIFICATION_LYRICS, false),
     )
     private val mutableDesktopLyricsPosition = MutableStateFlow(readDesktopLyricsPosition())
     private val mutableAutoPlayOnStartup = MutableStateFlow(
@@ -838,6 +844,10 @@ internal class AndroidAppPreferencesStore(
                     mutableShowDesktopLyrics.value = preferences.getBoolean(KEY_SHOW_DESKTOP_LYRICS, false)
                 }
 
+                KEY_SHOW_NOTIFICATION_LYRICS -> {
+                    mutableShowNotificationLyrics.value = preferences.getBoolean(KEY_SHOW_NOTIFICATION_LYRICS, false)
+                }
+
                 KEY_DESKTOP_LYRICS_POSITION_X,
                 KEY_DESKTOP_LYRICS_POSITION_Y,
                 KEY_DESKTOP_LYRICS_POSITION_DISPLAY_ID,
@@ -869,6 +879,7 @@ internal class AndroidAppPreferencesStore(
     override val playbackVolume: StateFlow<Float> = mutablePlaybackVolume.asStateFlow()
     override val showCompactPlayerLyrics: StateFlow<Boolean> = mutableShowCompactPlayerLyrics.asStateFlow()
     override val showDesktopLyrics: StateFlow<Boolean> = mutableShowDesktopLyrics.asStateFlow()
+    override val showNotificationLyrics: StateFlow<Boolean> = mutableShowNotificationLyrics.asStateFlow()
     override val desktopLyricsPosition: StateFlow<DesktopLyricsPosition?> =
         mutableDesktopLyricsPosition.asStateFlow()
     override val autoPlayOnStartup: StateFlow<Boolean> = mutableAutoPlayOnStartup.asStateFlow()
@@ -917,6 +928,11 @@ internal class AndroidAppPreferencesStore(
     override suspend fun setShowDesktopLyrics(enabled: Boolean) {
         preferences.edit().putBoolean(KEY_SHOW_DESKTOP_LYRICS, enabled).apply()
         mutableShowDesktopLyrics.value = enabled
+    }
+
+    override suspend fun setShowNotificationLyrics(enabled: Boolean) {
+        preferences.edit().putBoolean(KEY_SHOW_NOTIFICATION_LYRICS, enabled).apply()
+        mutableShowNotificationLyrics.value = enabled
     }
 
     override suspend fun setDesktopLyricsPosition(position: DesktopLyricsPosition) {
@@ -3609,6 +3625,7 @@ private const val KEY_USE_SAMBA_CACHE = "use_samba_cache"
 private const val KEY_PLAYBACK_VOLUME = "playback_volume"
 private const val KEY_SHOW_COMPACT_PLAYER_LYRICS = "show_compact_player_lyrics"
 private const val KEY_SHOW_DESKTOP_LYRICS = "show_desktop_lyrics"
+private const val KEY_SHOW_NOTIFICATION_LYRICS = "show_notification_lyrics"
 private const val KEY_DESKTOP_LYRICS_POSITION_X = "desktop_lyrics_position_x"
 private const val KEY_DESKTOP_LYRICS_POSITION_Y = "desktop_lyrics_position_y"
 private const val KEY_DESKTOP_LYRICS_POSITION_DISPLAY_ID = "desktop_lyrics_position_display_id"

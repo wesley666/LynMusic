@@ -655,6 +655,31 @@ private fun HelpSettingsPane(
 }
 
 @Composable
+private fun LyricsSettingCard(
+    title: String,
+    hint: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    MainShellElevatedCard(shape = RoundedCornerShape(28.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(18.dp),
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Text(hint, style = MaterialTheme.typography.bodySmall, color = mainShellColors.secondaryText)
+            }
+            Switch(checked = checked, onCheckedChange = onCheckedChange, colors = SwitchDefaults.colors())
+        }
+    }
+}
+
+@Composable
 private fun GeneralSettingsPane(
     state: SettingsState,
     onSettingsIntent: (SettingsIntent) -> Unit,
@@ -801,38 +826,18 @@ private fun GeneralSettingsPane(
             }
         }
         if (showDesktopLyricsSetting) {
-            MainShellElevatedCard(shape = RoundedCornerShape(28.dp)) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(18.dp),
-                    horizontalArrangement = Arrangement.spacedBy(16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Text(
-                            text = uiString(Res.string.desktop_lyrics_settings_title),
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                        )
-                        Text(
-                            text = uiString(Res.string.desktop_lyrics_settings_hint),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = shellColors.secondaryText,
-                        )
-                    }
-                    Switch(
-                        checked = state.showDesktopLyrics,
-                        onCheckedChange = { enabled ->
-                            onSettingsIntent(SettingsIntent.ShowDesktopLyricsChanged(enabled))
-                        },
-                        colors = SwitchDefaults.colors(),
-                    )
-                }
-            }
+            LyricsSettingCard(
+                title = uiString(Res.string.desktop_lyrics_settings_title),
+                hint = uiString(Res.string.desktop_lyrics_settings_hint),
+                checked = state.showDesktopLyrics,
+            ) { onSettingsIntent(SettingsIntent.ShowDesktopLyricsChanged(it)) }
+        }
+        if (currentPlatformDescriptor.capabilities.supportsNotificationLyrics) {
+            LyricsSettingCard(
+                title = uiString(Res.string.notification_lyrics_settings_title),
+                hint = uiString(Res.string.notification_lyrics_settings_hint),
+                checked = state.showNotificationLyrics,
+            ) { onSettingsIntent(SettingsIntent.ShowNotificationLyricsChanged(it)) }
         }
         if (showMenuBarLyricsControlsSetting) {
             MainShellElevatedCard(shape = RoundedCornerShape(28.dp)) {

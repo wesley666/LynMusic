@@ -3,7 +3,6 @@ package top.iwesley.lyn.music.platform
 import top.iwesley.lyn.music.resources.*
 import top.iwesley.lyn.music.core.model.UiText
 import top.iwesley.lyn.music.core.model.observeResolvedUiText
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 
 import android.app.Service
@@ -33,7 +32,6 @@ import android.widget.FrameLayout
 import android.widget.TextView
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.Flow
@@ -41,23 +39,16 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import top.iwesley.lyn.music.core.model.AndroidDiagnosticLogger
 import top.iwesley.lyn.music.core.model.DesktopLyricsPosition
 import top.iwesley.lyn.music.core.model.DesktopLyricsPositionSaveController
 import top.iwesley.lyn.music.core.model.DesktopLyricsPlatformService
 import top.iwesley.lyn.music.core.model.DesktopLyricsViewport
 import top.iwesley.lyn.music.core.model.DesktopLyricsWindowLocation
-import top.iwesley.lyn.music.core.model.LyricsDocument
 import top.iwesley.lyn.music.core.model.PlaybackSnapshot
-import top.iwesley.lyn.music.core.model.Track
 import top.iwesley.lyn.music.core.model.calculateDesktopLyricsPosition
 import top.iwesley.lyn.music.core.model.calculateDesktopLyricsWindowLocation
 import top.iwesley.lyn.music.core.model.error
-import top.iwesley.lyn.music.core.model.withSecureInMemoryCache
-import top.iwesley.lyn.music.data.repository.DefaultLyricsRepository
-import top.iwesley.lyn.music.data.repository.LyricsLoadResult
-import top.iwesley.lyn.music.data.repository.LyricsRepository
 import top.iwesley.lyn.music.feature.player.findDesktopLyricsHighlightedLine
 import top.iwesley.lyn.music.feature.player.resolveDesktopLyricsOverlayText
 import kotlin.math.abs
@@ -70,7 +61,6 @@ class AndroidDesktopLyricsOverlayService : Service() {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val hideControlsRunnable = Runnable { setOverlayControlsVisible(false) }
     private lateinit var preferencesStore: AndroidAppPreferencesStore
-    private lateinit var lyricsRepository: LyricsRepository
     private lateinit var windowManager: WindowManager
     private lateinit var positionSaveController: DesktopLyricsPositionSaveController
     private var overlayView: View? = null
@@ -90,13 +80,7 @@ class AndroidDesktopLyricsOverlayService : Service() {
     private var dragStartRawY = 0f
     private var dragStartX = 0
     private var dragStartY = 0
-    private var currentLyricsRequestKey: String? = null
-    private var currentLyrics: LyricsDocument? = null
-    private var originalLyrics: LyricsDocument? = null
-    private var currentLyricsVersion: String? = null
-    private var lyricsGeneration = 0L
-    private var lyricsLoading = false
-    private var lyricsLoadJob: Job? = null
+    private var lyrics = PlaybackLyrics()
     private var latestPlaybackSnapshot: PlaybackSnapshot? = null
 
     private val displayedDescription = MutableStateFlow<UiText?>(null)
@@ -113,27 +97,6 @@ class AndroidDesktopLyricsOverlayService : Service() {
                 logger.error(DESKTOP_LYRICS_LOG_TAG, error) { "保存桌面歌词位置失败。" }
             },
         ) { position -> preferencesStore.setDesktopLyricsPosition(position) }
-        lyricsRepository = createServiceLyricsRepository()
-        serviceScope.launch {
-            lyricsRepository.changes.collect { change ->
-                val snapshot = latestPlaybackSnapshot ?: return@collect
-                val track = snapshot.currentTrack ?: return@collect
-                if (change.trackId != null && change.trackId != track.id) return@collect
-                if (change.contentChanged) {
-                    currentLyricsRequestKey = null
-                    updateForSnapshot(snapshot)
-                } else {
-                    val version = currentLyricsVersion ?: return@collect
-                    val original = originalLyrics ?: return@collect
-                    val generation = lyricsGeneration
-                    val offset = lyricsRepository.readOffset(snapshot.toLyricsLookupTrack(), version) ?: return@collect
-                    if (generation == lyricsGeneration && latestPlaybackSnapshot?.currentTrack?.id == track.id) {
-                        currentLyrics = original.copy(offsetMs = original.offsetMs + offset)
-                        latestPlaybackSnapshot?.let(::renderSnapshot)
-                    }
-                }
-            }
-        }
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
         serviceScope.launch {
             observeResolvedUiText(displayedDescription) { text, _ ->
@@ -166,7 +129,6 @@ class AndroidDesktopLyricsOverlayService : Service() {
     override fun onDestroy() {
         positionSaveController.discardPending()
         mainHandler.removeCallbacks(hideControlsRunnable)
-        lyricsLoadJob?.cancel()
         hideOverlay()
         serviceScope.cancel()
         preferencesStore.close()
@@ -205,58 +167,35 @@ class AndroidDesktopLyricsOverlayService : Service() {
                         clearLyricsState()
                         hideOverlay()
                     } else {
-                        playbackRepository.snapshot.collectLatest(::updateForSnapshot)
+                        combine(playbackRepository.snapshot, playbackRepository.lyrics) { snapshot, result ->
+                            snapshot to result
+                        }.collect { (snapshot, result) ->
+                            if (!canDrawOverlays(applicationContext)) {
+                                handleOverlayPermissionRevoked()
+                            } else if (snapshot.currentTrack == null) {
+                                clearLyricsState()
+                                hideOverlay()
+                            } else {
+                                latestPlaybackSnapshot = snapshot
+                                lyrics = result
+                                renderSnapshot(snapshot)
+                            }
+                        }
                     }
                 }
         }
     }
 
-    private fun updateForSnapshot(snapshot: PlaybackSnapshot) {
-        latestPlaybackSnapshot = snapshot
-        if (!canDrawOverlays(applicationContext)) {
-            handleOverlayPermissionRevoked()
-            return
-        }
-        val track = snapshot.currentTrack
-        if (track == null) {
-            clearLyricsState()
-            hideOverlay()
-            return
-        }
-        val lookupTrack = snapshot.toLyricsLookupTrack()
-        val requestKey = lookupTrack.lyricsRequestKey()
-        if (requestKey != currentLyricsRequestKey) {
-            currentLyricsRequestKey = requestKey
-            val generation = ++lyricsGeneration
-            originalLyrics = null
-            currentLyricsVersion = null
-            currentLyrics = null
-            lyricsLoading = true
-            lyricsLoadJob?.cancel()
-            lyricsLoadJob = serviceScope.launch {
-                val outcome = withContext(Dispatchers.IO) { lyricsRepository.loadPlaybackLyrics(lookupTrack) }
-                val result = (outcome as? LyricsLoadResult.Found)?.lyrics
-                val offset = result?.let { lyricsRepository.readOffset(lookupTrack, it.version) }
-                if (currentLyricsRequestKey != requestKey || generation != lyricsGeneration) return@launch
-                originalLyrics = result?.document.takeIf { offset != null }
-                currentLyricsVersion = result?.version.takeIf { offset != null }
-                currentLyrics = originalLyrics?.let { it.copy(offsetMs = it.offsetMs + (offset ?: 0L)) }
-                lyricsLoading = false
-                latestPlaybackSnapshot?.let(::renderSnapshot)
-            }
-        }
-        renderSnapshot(snapshot)
-    }
-
     private fun renderSnapshot(snapshot: PlaybackSnapshot) {
+        val current = lyrics.takeIf { it.key == snapshot.lyricsRequestKey() }
         val highlightedLineIndex = findDesktopLyricsHighlightedLine(
-            lyrics = currentLyrics,
+            lyrics = current?.document,
             positionMs = snapshot.positionMs,
         )
         val text = resolveDesktopLyricsOverlayText(
-            lyrics = currentLyrics,
+            lyrics = current?.document,
             highlightedLineIndex = highlightedLineIndex,
-            isLyricsLoading = lyricsLoading,
+            isLyricsLoading = current?.loading ?: true,
         )
         displayedDescription.value = text
     }
@@ -650,43 +589,8 @@ class AndroidDesktopLyricsOverlayService : Service() {
     }
 
     private fun clearLyricsState() {
-        lyricsGeneration += 1
-        originalLyrics = null
-        currentLyricsVersion = null
         latestPlaybackSnapshot = null
-        lyricsLoadJob?.cancel()
-        lyricsLoadJob = null
-        currentLyricsRequestKey = null
-        currentLyrics = null
-        lyricsLoading = false
-    }
-
-    private fun createServiceLyricsRepository(): LyricsRepository {
-        val database = openAndroidRuntimeDatabase(applicationContext)
-        val secureStore = AndroidCredentialStore(applicationContext, logger).withSecureInMemoryCache()
-        val remoteSourceAddressSelector = AndroidRemoteSourceAddressSelector.get(applicationContext)
-        val httpClient = AndroidLyricsHttpClient()
-        val artworkCacheStore = createAndroidArtworkCacheStore(applicationContext)
-        return DefaultLyricsRepository(
-            database = database,
-            httpClient = httpClient,
-            secureCredentialStore = secureStore,
-            audioTagGateway = AndroidAudioTagGateway(
-                context = applicationContext,
-                database = database,
-                secureCredentialStore = secureStore,
-                logger = logger,
-            ),
-            sameNameLyricsFileGateway = AndroidSameNameLyricsFileGateway(
-                context = applicationContext,
-                database = database,
-                secureCredentialStore = secureStore,
-                logger = logger,
-            ),
-            artworkCacheStore = artworkCacheStore,
-            logger = logger,
-            addressSelector = remoteSourceAddressSelector,
-        )
+        lyrics = PlaybackLyrics()
     }
 
     private fun dp(value: Int): Int {
@@ -700,19 +604,6 @@ class AndroidDesktopLyricsOverlayService : Service() {
             @Suppress("DEPRECATION")
             WindowManager.LayoutParams.TYPE_PHONE
         }
-    }
-
-    private fun PlaybackSnapshot.toLyricsLookupTrack(): Track {
-        val track = requireNotNull(currentTrack)
-        return track.copy(
-            title = currentDisplayTitle,
-            artistName = currentDisplayArtistName,
-            albumTitle = currentDisplayAlbumTitle,
-        )
-    }
-
-    private fun Track.lyricsRequestKey(): String {
-        return listOf(id, title, artistName.orEmpty(), albumTitle.orEmpty()).joinToString("|")
     }
 
     companion object {

@@ -127,6 +127,8 @@
     <string name="mac_menu_bar_lyrics_hint">在 macOS 顶部菜单栏显示当前歌词，并提供上一首、播放暂停和下一首。</string>
     <string name="player_lyrics_visibility_hint">仅在移动端非分栏播放页显示封面下方歌词。</string>
     <string name="desktop_lyrics_settings_hint">在系统悬浮窗中显示当前歌词，离开应用后仍可查看。</string>
+    <string name="notification_lyrics_settings_title">通知栏歌词</string>
+    <string name="notification_lyrics_settings_hint">在播放通知中逐句显示歌词，锁屏和蓝牙设备也可能显示。</string>
     <string name="player_lyrics_visibility_title">显示播放页歌词</string>
     <string name="storage_paths_title">当前空间路径</string>
     <string name="display_system_resolution_dp">系统 DP 分辨率</string>

@@ -133,6 +133,12 @@ interface DesktopLyricsPreferencesStore {
     suspend fun setShowDesktopLyrics(enabled: Boolean)
 }
 
+interface NotificationLyricsPreferencesStore {
+    val showNotificationLyrics: StateFlow<Boolean>
+
+    suspend fun setShowNotificationLyrics(enabled: Boolean)
+}
+
 interface DesktopLyricsPositionPreferencesStore {
     val desktopLyricsPosition: StateFlow<DesktopLyricsPosition?>
 
@@ -203,6 +209,11 @@ object UnsupportedCompactPlayerLyricsPreferencesStore : CompactPlayerLyricsPrefe
     override suspend fun setShowCompactPlayerLyrics(enabled: Boolean) {
         mutableShowCompactPlayerLyrics.value = enabled
     }
+}
+
+object UnsupportedNotificationLyricsPreferencesStore : NotificationLyricsPreferencesStore {
+    override val showNotificationLyrics: StateFlow<Boolean> = MutableStateFlow(false)
+    override suspend fun setShowNotificationLyrics(enabled: Boolean) = Unit
 }
 
 object UnsupportedDesktopLyricsPreferencesStore : DesktopLyricsPreferencesStore {

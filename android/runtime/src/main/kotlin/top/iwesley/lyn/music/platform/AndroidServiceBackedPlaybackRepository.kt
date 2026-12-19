@@ -23,15 +23,15 @@ import top.iwesley.lyn.music.data.repository.PlaybackHydrationResult
 import top.iwesley.lyn.music.data.repository.PlaybackRepository
 
 internal object AndroidPlaybackRuntimeRegistry {
-    private val mutableRepository = MutableStateFlow<PlaybackRepository?>(null)
-    val repository: StateFlow<PlaybackRepository?> = mutableRepository.asStateFlow()
+    private val mutableRepository = MutableStateFlow<ServicePlaybackRepository?>(null)
+    val repository: StateFlow<ServicePlaybackRepository?> = mutableRepository.asStateFlow()
 
-    fun attach(repository: PlaybackRepository) {
+    fun attach(repository: ServicePlaybackRepository) {
         Log.i(ANDROID_SERVICE_REPOSITORY_LOG_TAG, "runtime-registry-attach repository=${repository::class.simpleName}")
         mutableRepository.value = repository
     }
 
-    fun detach(repository: PlaybackRepository) {
+    fun detach(repository: ServicePlaybackRepository) {
         if (mutableRepository.value === repository) {
             Log.i(ANDROID_SERVICE_REPOSITORY_LOG_TAG, "runtime-registry-detach repository=${repository::class.simpleName}")
             mutableRepository.value = null

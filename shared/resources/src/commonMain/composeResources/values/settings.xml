@@ -127,6 +127,8 @@
     <string name="mac_menu_bar_lyrics_hint">Show lyrics and previous, play/pause, and next controls in the macOS menu bar.</string>
     <string name="player_lyrics_visibility_hint">Show lyrics below the artwork in the single-pane mobile player.</string>
     <string name="desktop_lyrics_settings_hint">Show lyrics in a system overlay, even when the app is in the background.</string>
+    <string name="notification_lyrics_settings_title">Notification lyrics</string>
+    <string name="notification_lyrics_settings_hint">Show the current lyric in the media notification. It may also appear on the lock screen and Bluetooth devices.</string>
     <string name="player_lyrics_visibility_title">Show lyrics on the player</string>
     <string name="storage_paths_title">Storage paths</string>
     <string name="display_system_resolution_dp">System resolution in dp</string>
