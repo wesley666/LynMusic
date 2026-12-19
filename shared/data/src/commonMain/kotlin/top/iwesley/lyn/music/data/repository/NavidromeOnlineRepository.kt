@@ -1,5 +1,6 @@
 package top.iwesley.lyn.music.data.repository
 
+import top.iwesley.lyn.music.domain.subsonicReplayGain
 import top.iwesley.lyn.music.resources.*
 
 import top.iwesley.lyn.music.core.model.UiTextException
@@ -880,6 +881,7 @@ class NavidromeOnlineRepository(
             samplingRate = int("samplingRate"),
             bitRate = int("bitRate"),
             channelCount = int("channelCount"),
+            replayGain = subsonicReplayGain(),
             albumId = string("albumId") ?: fallbackAlbumId,
             artistId = string("artistId") ?: fallbackArtistId,
             remoteFavoriteHint = remoteFavoriteHint,
@@ -908,6 +910,7 @@ class NavidromeOnlineRepository(
             samplingRate = samplingRate,
             bitRate = bitRate,
             channelCount = channelCount,
+            replayGain = replayGain,
             albumId = albumId,
             artistId = artistId,
             remoteFavoriteHint = remoteFavoriteHint,

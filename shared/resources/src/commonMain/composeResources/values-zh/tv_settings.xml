@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="tv_general_settings_description">设置界面语言和音量平衡。</string>
     <string name="tv_source_add_hint">添加本地文件夹、Samba、WebDAV、Navidrome、Subsonic、Emby 或飞牛音乐 后，曲库会开始扫描音乐。</string>
     <string name="tv_source_add_and_scan">添加并扫描</string>
     <string name="tv_source_add_named_type">新增%1$s来源</string>

@@ -100,6 +100,8 @@
     <string name="data_location_discard_permanently_action">永久丟棄</string>
     <string name="data_location_discard_confirmation_title">永久丟棄舊數據？</string>
     <string name="display_density_label">像素密度</string>
+    <string name="volume_normalization_title">音量平衡</string>
+    <string name="volume_normalization_hint">根據歌曲已有的響度資訊，減少切歌時的音量差異。</string>
     <string name="player_startup_autoplay_title">啓動應用後自動播放</string>
     <string name="player_artwork_style_title">播放頁封面樣式</string>
     <string name="theme_preset_label">預置主題</string>

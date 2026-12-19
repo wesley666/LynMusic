@@ -37,6 +37,7 @@ class NavidromeOnlineAddressTest {
                     val repository = fixture.repository
                     val first = repository.tracks(id, 0, 1)
                     assertEquals("Song 0", first.items.single().title)
+                    assertEquals(-3.5, first.items.single().replayGain?.trackGain)
                     assertEquals(2, first.totalCount)
                     assertTrue(first.hasMore)
                     val next = repository.tracks(id, 1, 1)
@@ -46,6 +47,7 @@ class NavidromeOnlineAddressTest {
                     assertEquals("Artist", repository.artists(id, 0, 10).items.single().artist.name)
                     val search = repository.search(id, "Song", 0, 10)
                     assertEquals("Song", search.tracks.single().title)
+                    assertEquals(-5.25, search.tracks.single().replayGain?.trackGain)
                     assertEquals("Album", search.albums.single().album.title)
                     assertEquals("Artist", search.artists.single().artist.name)
                     assertEquals("Song", repository.favoriteTracks(id, 0, 10, "").items.single().title)
@@ -209,7 +211,7 @@ private class OnlineAddressHttpClient(
         requests += request
         overrideResponse(request)?.let { return it }
         val url = request.parsedUrl()
-        val song = """{"id":"song","title":"Song","path":"Song.flac"}"""
+        val song = """{"id":"song","title":"Song","path":"Song.flac","replayGain":{"trackGain":-5.25}}"""
         val album = """{"id":"album","name":"Album"}"""
         val artist = """{"id":"artist","name":"Artist"}"""
         val payload = when (url.encodedPath) {
@@ -218,7 +220,7 @@ private class OnlineAddressHttpClient(
                 assertEquals("Bearer token-${url.host}", request.headers["X-ND-Authorization"])
                 val start = url.parameters["_start"] ?: error("Missing page offset")
                 return Result.success(LyricsHttpResponse(200,
-                    """[{"id":"song-$start","title":"Song $start","path":"Song $start.flac"}]""",
+                    """[{"id":"song-$start","title":"Song $start","path":"Song $start.flac","rgTrackGain":-3.5}]""",
                     mapOf("X-Total-Count" to "2")))
             }
             "/rest/getAlbumList2" -> """"albumList2":{"album":[$album]}"""

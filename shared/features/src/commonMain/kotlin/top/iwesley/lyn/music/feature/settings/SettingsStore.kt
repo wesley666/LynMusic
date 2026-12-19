@@ -93,6 +93,7 @@ data class SettingsState(
     val showNotificationLyrics: Boolean = false,
     val showMenuBarLyricsControls: Boolean = false,
     val autoPlayOnStartup: Boolean = false,
+    val volumeNormalization: Boolean = false,
     val autoOpenPlayerOnStartup: Boolean = false,
     val keepScreenOnInPlayer: Boolean = false,
     val minimizeWindowOnClose: Boolean = DEFAULT_MINIMIZE_WINDOW_ON_CLOSE,
@@ -159,6 +160,7 @@ sealed interface SettingsIntent {
     data class ShowMenuBarLyricsControlsChanged(val value: Boolean) : SettingsIntent
     data object RecheckDesktopLyricsPermission : SettingsIntent
     data class AutoPlayOnStartupChanged(val value: Boolean) : SettingsIntent
+    data class VolumeNormalizationChanged(val value: Boolean) : SettingsIntent
     data class AutoOpenPlayerOnStartupChanged(val value: Boolean) : SettingsIntent
     data class KeepScreenOnInPlayerChanged(val value: Boolean) : SettingsIntent
     data class MinimizeWindowOnCloseChanged(
@@ -363,6 +365,11 @@ class SettingsStore(
         scope.launch {
             repository.autoPlayOnStartup.collect { enabled ->
                 updateState { state -> state.copy(autoPlayOnStartup = enabled) }
+            }
+        }
+        scope.launch {
+            repository.volumeNormalization.collect { enabled ->
+                updateState { state -> state.copy(volumeNormalization = enabled) }
             }
         }
         scope.launch {
@@ -615,6 +622,11 @@ class SettingsStore(
             is SettingsIntent.AutoPlayOnStartupChanged -> {
                 repository.setAutoPlayOnStartup(intent.value)
                 updateState { it.copy(autoPlayOnStartup = intent.value) }
+            }
+
+            is SettingsIntent.VolumeNormalizationChanged -> {
+                repository.setVolumeNormalization(intent.value)
+                updateState { it.copy(volumeNormalization = intent.value) }
             }
 
             is SettingsIntent.AutoOpenPlayerOnStartupChanged -> {

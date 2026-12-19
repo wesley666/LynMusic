@@ -88,6 +88,10 @@ data class TrackEntity(
     val samplingRate: Int? = null,
     val bitRate: Int? = null,
     val channelCount: Int? = null,
+    val replayGainTrackGain: Double? = null,
+    val replayGainTrackPeak: Double? = null,
+    val replayGainAlbumGain: Double? = null,
+    val replayGainAlbumPeak: Double? = null,
 )
 
 @Entity(
@@ -120,6 +124,10 @@ data class ImportTrackStageEntity(
     val samplingRate: Int? = null,
     val bitRate: Int? = null,
     val channelCount: Int? = null,
+    val replayGainTrackGain: Double? = null,
+    val replayGainTrackPeak: Double? = null,
+    val replayGainAlbumGain: Double? = null,
+    val replayGainAlbumPeak: Double? = null,
 )
 
 data class TrackAddedAtRow(
@@ -908,7 +916,7 @@ interface OfflineDownloadDao {
         OfflineDownloadEntity::class,
         ImportTrackStageEntity::class,
     ],
-    version = 22,
+    version = 23,
 )
 @ConstructedBy(LynMusicDatabaseConstructor::class)
 abstract class LynMusicDatabase : RoomDatabase() {
@@ -963,6 +971,7 @@ fun buildLynMusicDatabase(builder: Builder<LynMusicDatabase>): LynMusicDatabase 
         .addMigrations(MIGRATION_19_20)
         .addMigrations(MIGRATION_20_21)
         .addMigrations(MIGRATION_21_22)
+        .addMigrations(MIGRATION_22_23)
         .build()
 }
 
@@ -1370,5 +1379,16 @@ val MIGRATION_21_22: Migration = object : Migration(21, 22) {
         )
         connection.execSql("DROP TABLE album_playback_stats")
         connection.execSql("ALTER TABLE album_playback_stats_new RENAME TO album_playback_stats")
+    }
+}
+
+val MIGRATION_22_23: Migration = object : Migration(22, 23) {
+    override fun migrate(connection: SQLiteConnection) {
+        for (table in listOf("track", "import_track_stage")) {
+            connection.execSql("ALTER TABLE $table ADD COLUMN replayGainTrackGain REAL")
+            connection.execSql("ALTER TABLE $table ADD COLUMN replayGainTrackPeak REAL")
+            connection.execSql("ALTER TABLE $table ADD COLUMN replayGainAlbumGain REAL")
+            connection.execSql("ALTER TABLE $table ADD COLUMN replayGainAlbumPeak REAL")
+        }
     }
 }

@@ -1,5 +1,6 @@
 package top.iwesley.lyn.music.platform
 
+import top.iwesley.lyn.music.core.model.ReplayGainInfo
 import top.iwesley.lyn.music.core.model.redactRemoteSourceUrlForLog
 import top.iwesley.lyn.music.resources.*
 import top.iwesley.lyn.music.core.model.markCurrentRemoteSourceReachable
@@ -427,6 +428,7 @@ private fun createAndroidRuntimeGraph(
                 desktopLyricsPreferencesStore = appPreferencesStore,
                 notificationLyricsPreferencesStore = appPreferencesStore,
                 autoPlayOnStartupPreferencesStore = appPreferencesStore,
+                volumeNormalizationPreferencesStore = appPreferencesStore,
                 autoOpenPlayerOnStartupPreferencesStore = appPreferencesStore,
                 keepScreenOnInPlayerPreferencesStore = appPreferencesStore,
                 navidromeAudioQualityPreferencesStore = appPreferencesStore,
@@ -763,6 +765,9 @@ internal class AndroidAppPreferencesStore(
     private val mutableAutoPlayOnStartup = MutableStateFlow(
         preferences.getBoolean(KEY_AUTO_PLAY_ON_STARTUP, false),
     )
+    private val mutableVolumeNormalization = MutableStateFlow(
+        preferences.getBoolean(KEY_VOLUME_NORMALIZATION, false),
+    )
     private val mutableAutoOpenPlayerOnStartup = MutableStateFlow(
         preferences.getBoolean(KEY_AUTO_OPEN_PLAYER_ON_STARTUP, false),
     )
@@ -849,6 +854,9 @@ internal class AndroidAppPreferencesStore(
                     mutableShowDesktopLyrics.value = preferences.getBoolean(KEY_SHOW_DESKTOP_LYRICS, false)
                 }
 
+                KEY_VOLUME_NORMALIZATION -> {
+                    mutableVolumeNormalization.value = preferences.getBoolean(KEY_VOLUME_NORMALIZATION, false)
+                }
                 KEY_SHOW_NOTIFICATION_LYRICS -> {
                     mutableShowNotificationLyrics.value = preferences.getBoolean(KEY_SHOW_NOTIFICATION_LYRICS, false)
                 }
@@ -888,6 +896,7 @@ internal class AndroidAppPreferencesStore(
     override val desktopLyricsPosition: StateFlow<DesktopLyricsPosition?> =
         mutableDesktopLyricsPosition.asStateFlow()
     override val autoPlayOnStartup: StateFlow<Boolean> = mutableAutoPlayOnStartup.asStateFlow()
+    override val volumeNormalization: StateFlow<Boolean> = mutableVolumeNormalization.asStateFlow()
     override val autoOpenPlayerOnStartup: StateFlow<Boolean> =
         mutableAutoOpenPlayerOnStartup.asStateFlow()
     override val keepScreenOnInPlayer: StateFlow<Boolean> =
@@ -978,6 +987,11 @@ internal class AndroidAppPreferencesStore(
     override suspend fun setAutoPlayOnStartup(enabled: Boolean) {
         preferences.edit().putBoolean(KEY_AUTO_PLAY_ON_STARTUP, enabled).apply()
         mutableAutoPlayOnStartup.value = enabled
+    }
+
+    override suspend fun setVolumeNormalization(enabled: Boolean) {
+        preferences.edit().putBoolean(KEY_VOLUME_NORMALIZATION, enabled).apply()
+        mutableVolumeNormalization.value = enabled
     }
 
     override suspend fun setAutoOpenPlayerOnStartup(enabled: Boolean) {
@@ -2354,6 +2368,7 @@ private class AndroidImportSourceGateway(
                 durationMs = metadata.durationMs?.coerceAtLeast(0L) ?: 0L,
                 trackNumber = metadata.trackNumber,
                 discNumber = metadata.discNumber,
+                replayGain = metadata.replayGain,
                 mediaLocator = buildSambaLocator(sourceId, relativePath),
                 relativePath = relativePath,
                 artworkLocator = metadata.artworkBytes?.takeIf { it.isNotEmpty() }?.let { bytes ->
@@ -2538,6 +2553,7 @@ internal class AndroidPlaybackGateway(
     private val fnMusicHttpClient: LyricsHttpClient? = null,
     private val navidromeHttpClient: LyricsHttpClient? = null,
 ) : PlaybackGateway {
+    @Volatile private var trackReplayGain: ReplayGainInfo? = null
     private val startupWarmup = AndroidStartupWarmup(equalizerPreferencesStore.equalizerEnabled)
     private var activeAndroidExtensionDecoderEnabled =
         playbackDecoderPreferencesStore.useAndroidExtensionDecoder.value
@@ -2989,6 +3005,7 @@ internal class AndroidPlaybackGateway(
                     return@onPlayerThread
                 }
                 if (startupWarmup.pending) equalizerController.ensureSessionBeforePlayback()
+                trackReplayGain = track.replayGain
                 player.playWhenReady = playWhenReady
                 logger.info(PLAYBACK_LOG_TAG) {
                     "load-player-set-play-when-ready request=${loadToken.requestId} track=${track.id} ${playerDebugSummary()}"
@@ -3445,17 +3462,26 @@ internal class AndroidPlaybackGateway(
                         return output
                     }
                 }
+                val gain = AndroidReplayGainProcessor(playbackPreferencesStore.volumeNormalization)
                 val sink = DefaultAudioSink.Builder(context)
                     .setAudioOutputProvider(outputs)
                     .setEnableFloatOutput(enableFloatOutput)
                     .setEnableAudioOutputPlaybackParameters(enableAudioOutputPlaybackParams)
                     .setAudioProcessorChain(
-                        AndroidStartupAudioProcessorChain(AndroidAudioWarmupProcessor { startupWarmup.pending }),
+                        AndroidStartupAudioProcessorChain(
+                            AndroidAudioWarmupProcessor { startupWarmup.pending },
+                            gain,
+                        ),
                     )
                     .build()
                 // DefaultAudioSink only exposes capabilities for an unwrapped AudioTrack provider.
                 return object : ForwardingAudioSink(sink) {
                     override fun getAudioCapabilities() = provider.audioCapabilities
+
+                    override fun configure(audioSinkConfig: AudioSink.AudioSinkConfig) {
+                        gain.setSource(audioSinkConfig.format.metadata, trackReplayGain)
+                        super.configure(audioSinkConfig)
+                    }
                 }
             }
         }
@@ -3642,6 +3668,7 @@ private const val KEY_DESKTOP_LYRICS_POSITION_X = "desktop_lyrics_position_x"
 private const val KEY_DESKTOP_LYRICS_POSITION_Y = "desktop_lyrics_position_y"
 private const val KEY_DESKTOP_LYRICS_POSITION_DISPLAY_ID = "desktop_lyrics_position_display_id"
 private const val KEY_AUTO_PLAY_ON_STARTUP = "auto_play_on_startup"
+private const val KEY_VOLUME_NORMALIZATION = "volume_normalization"
 private const val KEY_AUTO_OPEN_PLAYER_ON_STARTUP = "auto_open_player_on_startup"
 private const val KEY_KEEP_SCREEN_ON_IN_PLAYER = "keep_screen_on_in_player"
 private const val KEY_ANDROID_EXTENSION_DECODER_ENABLED = "android_extension_decoder_enabled"

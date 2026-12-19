@@ -1,5 +1,6 @@
 package top.iwesley.lyn.music.domain
 
+import top.iwesley.lyn.music.core.model.ReplayGainInfo
 import top.iwesley.lyn.music.core.model.redactRemoteSourceUrlForLog
 import top.iwesley.lyn.music.core.model.diagnosticMessage
 import top.iwesley.lyn.music.resources.*
@@ -139,6 +140,7 @@ data class NavidromeSongCandidate(
     val channelCount: Int?,
     val path: String? = null,
     val remoteFavoriteHint: Boolean? = null,
+    val replayGain: ReplayGainInfo? = null,
 )
 
 data class NavidromeSongPage(
@@ -1607,6 +1609,7 @@ private suspend fun requestNavidromeAlbumSongs(
                 bitRate = song.int("bitRate"),
                 channelCount = song.int("channelCount"),
                 remoteFavoriteHint = song.remoteFavoriteHint(),
+                replayGain = song.subsonicReplayGain(),
             )
         }
 }
@@ -1958,6 +1961,7 @@ private fun NavidromeSongCandidate.toImportedTrackCandidate(
         samplingRate = samplingRate,
         bitRate = bitRate,
         channelCount = channelCount,
+        replayGain = replayGain,
     )
 }
 
@@ -1984,6 +1988,9 @@ private fun JsonObject.toNavidromeNativeSongCandidate(): NavidromeSongCandidate 
         samplingRate = int("sampleRate") ?: int("samplingRate"),
         bitRate = int("bitRate"),
         channelCount = int("channels") ?: int("channelCount"),
+        replayGain = ReplayGainInfo.parse(
+            string("rgTrackGain"), string("rgTrackPeak"), string("rgAlbumGain"), string("rgAlbumPeak"),
+        ),
         path = path,
         remoteFavoriteHint = remoteFavoriteHint(),
     )
@@ -2061,3 +2068,10 @@ private fun JsonObject.int(key: String): Int? = string(key)?.toIntOrNull()
 private fun JsonObject.long(key: String): Long? = string(key)?.toLongOrNull()
 
 private fun JsonObject.double(key: String): Double? = string(key)?.toDoubleOrNull()
+
+internal fun JsonObject.subsonicReplayGain(): ReplayGainInfo? {
+    val tags = this["replayGain"] as? JsonObject ?: return null
+    return ReplayGainInfo.parse(
+        tags.string("trackGain"), tags.string("trackPeak"), tags.string("albumGain"), tags.string("albumPeak"),
+    )
+}

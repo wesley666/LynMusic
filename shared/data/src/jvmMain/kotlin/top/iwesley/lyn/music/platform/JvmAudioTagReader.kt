@@ -1,10 +1,17 @@
 package top.iwesley.lyn.music.platform
 
+import org.jaudiotagger.tag.id3.AbstractID3v2Frame
+import org.jaudiotagger.tag.id3.framebody.FrameBodyTXXX
+import org.jaudiotagger.tag.vorbiscomment.VorbisCommentTagField
+import top.iwesley.lyn.music.core.model.ReplayGainInfo
+import top.iwesley.lyn.music.core.model.ReplayGainTags
 import java.io.File
 import java.io.FileInputStream
 import java.nio.ByteBuffer
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.attribute.BasicFileAttributes
+import kotlin.io.path.extension
 import kotlin.io.path.name
 import kotlin.io.path.pathString
 import org.jaudiotagger.audio.AudioFileIO
@@ -20,6 +27,7 @@ import top.iwesley.lyn.music.core.model.JvmAppDataDirectory
 import top.iwesley.lyn.music.core.model.DiagnosticLogger
 import top.iwesley.lyn.music.core.model.ImportedTrackCandidate
 import top.iwesley.lyn.music.core.model.NoopDiagnosticLogger
+import top.iwesley.lyn.music.core.model.Track
 import top.iwesley.lyn.music.core.model.debug
 import top.iwesley.lyn.music.core.model.inferArtworkFileExtension
 import top.iwesley.lyn.music.core.model.stableArtworkBytesHash
@@ -46,6 +54,51 @@ object JvmAudioTagReader {
             logger = logger,
             allowTagOnlyFallback = true,
         )
+    }
+
+    /** Bounded fallback for external files, offline copies and indexes created before schema 23. */
+    fun readPlaybackReplayGain(path: Path, indexedTrack: Track? = null): ReplayGainInfo? = runCatching {
+        // Only ID3 and FLAC comments are supported. Offline copies can lack a known extension.
+        when (path.extension.lowercase()) {
+            "mp3", "flac", "audio", "" -> Unit
+            else -> return indexedTrack?.replayGain
+        }
+        val attributes = Files.readAttributes(path, BasicFileAttributes::class.java)
+        if (!attributes.isRegularFile || attributes.size() == 0L) return indexedTrack?.replayGain
+        if (indexedTrack?.replayGain != null &&
+            indexedTrack.sizeBytes == attributes.size() &&
+            indexedTrack.modifiedAt == attributes.lastModifiedTime().toMillis()
+        ) return indexedTrack.replayGain
+        // A successful read can invalidate a local index entry. An unavailable file cannot.
+        FileInputStream(path.toFile()).use { input ->
+            var complete = false
+            val gain = probeSeekableAudioMetadata(path.name, attributes.size()) { offset, length ->
+                input.channel.position(offset)
+                val bytes = input.readNBytes(length)
+                complete = bytes.size == length &&
+                    (indexedTrack?.replayGain == null || hasCompleteReplayGainHeader(path.name, bytes))
+                bytes
+            }?.replayGain
+            if (complete || gain != null) gain else indexedTrack?.replayGain
+        }
+    }.getOrElse { indexedTrack?.replayGain }
+
+    private fun hasCompleteReplayGainHeader(name: String, bytes: ByteArray): Boolean {
+        val buffer = ByteBuffer.wrap(bytes)
+        if (buffer.remaining() < 4) return false
+        if (buffer.int != 0x664C6143) { // fLaC
+            val required = RemoteAudioMetadataProbe.requiredExpandedHeadBytes(name, bytes) ?: 0L
+            return bytes.size >= required
+        }
+        // A large FLAC block can push Vorbis comments beyond the bounded probe.
+        while (buffer.remaining() >= 4) {
+            val header = buffer.int
+            val length = header and 0x00FFFFFF
+            if (length > buffer.remaining()) return false
+            if ((header ushr 24 and 0x7F) == 4 || header < 0) return true // Vorbis comments or last block
+            buffer.position(buffer.position() + length)
+        }
+        return false
     }
 
     fun readSnapshot(
@@ -178,6 +231,7 @@ object JvmAudioTagReader {
                 storeArtwork(path, bytes)
             },
             embeddedLyrics = tag.firstLyrics(),
+            replayGain = tag?.readReplayGain(),
             sizeBytes = runCatching { Files.size(path) }.getOrDefault(0L),
             modifiedAt = Files.getLastModifiedTime(path).toMillis(),
         )
@@ -307,3 +361,17 @@ private fun tagLabelFor(audioFile: AudioFile): String? {
         else -> tag::class.simpleName?.removeSuffix("Tag")
     }
 }
+
+private fun Tag.readReplayGain(): ReplayGainInfo? = runCatching {
+    val tags = ReplayGainTags()
+    for (field in fields) {
+        when (field) {
+            is AbstractID3v2Frame -> (field.body as? FrameBodyTXXX)?.let {
+                // jaudiotagger preserves the trailing text terminator written by some MP3 encoders.
+                tags.put(it.description, it.text.trimEnd('\u0000'))
+            }
+            is VorbisCommentTagField -> tags.put(field.id, field.content)
+        }
+    }
+    tags.build()
+}.getOrNull()

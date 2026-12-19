@@ -29,9 +29,10 @@ internal class AndroidStartupWarmup(private val equalizerEnabled: StateFlow<Bool
 @UnstableApi
 internal class AndroidStartupAudioProcessorChain(
     private val warmupProcessor: AndroidAudioWarmupProcessor,
+    vararg additionalProcessors: AudioProcessor,
 ) : DefaultAudioSink.DefaultAudioProcessorChain() {
     // Silence must last 150 ms at the output, regardless of Sonic's playback speed.
-    private val processors = super.getAudioProcessors() + warmupProcessor
+    private val processors = super.getAudioProcessors() + additionalProcessors + warmupProcessor
 
     override fun getAudioProcessors(): Array<AudioProcessor> = processors
 

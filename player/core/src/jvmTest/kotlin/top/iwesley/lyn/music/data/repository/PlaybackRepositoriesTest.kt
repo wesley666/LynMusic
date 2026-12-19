@@ -1,5 +1,6 @@
 package top.iwesley.lyn.music.data.repository
 
+import top.iwesley.lyn.music.core.model.ReplayGainInfo
 import top.iwesley.lyn.music.core.model.AppLanguageRuntime
 import top.iwesley.lyn.music.core.model.PLAYBACK_SPEED_PRESETS
 import top.iwesley.lyn.music.core.model.formatPlaybackSpeed
@@ -1647,6 +1648,7 @@ class PlaybackRepositoriesTest {
         val scope = CoroutineScope(StandardTestDispatcher(testScheduler) + SupervisorJob())
         val indexedOnlineTrack = sampleNavidromeTrack(id = "nav-track-1", songId = "song-1")
         val missingOnlineTrack = sampleNavidromeTrack(id = "nav-track-2", songId = "song-2")
+            .copy(replayGain = ReplayGainInfo(-5.0, 0.9))
         database.importSourceDao().upsert(
             sampleNavidromeSourceEntity("nav-source", ImportSourceIndexMode.ONLINE),
         )
@@ -1666,6 +1668,7 @@ class PlaybackRepositoriesTest {
             val persisted = database.playbackQueueSnapshotDao().get()
             assertEquals(false, persisted?.queueTracksJson?.contains("\"id\":\"nav-track-1\""))
             assertEquals(true, persisted?.queueTracksJson?.contains("\"id\":\"nav-track-2\""))
+            assertEquals(true, persisted?.queueTracksJson?.contains("\"rgTrackGain\":-5.0"))
             assertEquals("", persisted?.orderedQueueTracksJson)
         } finally {
             repository.close()
@@ -2408,6 +2411,8 @@ class PlaybackRepositoriesTest {
                         "artworkLocator": "lynmusic-cover://nav-source/cover-2",
                         "albumId": "album-remote",
                         "artistId": "artist-remote",
+                        "rgTrackGain": -4.25,
+                        "rgTrackPeak": 0.95,
                         "remoteFavoriteHint": true
                       }
                     ]
@@ -2462,6 +2467,7 @@ class PlaybackRepositoriesTest {
             )
             assertEquals("album-remote", snapshot.currentTrack?.albumId)
             assertEquals("artist-remote", snapshot.currentTrack?.artistId)
+            assertEquals(ReplayGainInfo(-4.25, 0.95), snapshot.currentTrack?.replayGain)
             assertEquals(true, snapshot.currentTrack?.remoteFavoriteHint)
             assertEquals(42_000L, snapshot.positionMs)
             assertEquals("nav-track-2", gateway.loadCalls.single().track.id)
@@ -3935,12 +3941,14 @@ private class FakePlaybackPreferencesStore(
     private val mutableUseSambaCache = MutableStateFlow(false)
     private val mutablePlaybackVolume = MutableStateFlow(initialPlaybackVolume ?: DEFAULT_PLAYBACK_VOLUME)
     private val mutableAutoPlayOnStartup = MutableStateFlow(autoPlayOnStartup)
+    private val mutableVolumeNormalization = MutableStateFlow(false)
 
     val persistedVolumes = mutableListOf<Float>()
 
     override val useSambaCache: StateFlow<Boolean> = mutableUseSambaCache.asStateFlow()
     override val playbackVolume: StateFlow<Float> = mutablePlaybackVolume.asStateFlow()
     override val autoPlayOnStartup: StateFlow<Boolean> = mutableAutoPlayOnStartup.asStateFlow()
+    override val volumeNormalization: StateFlow<Boolean> = mutableVolumeNormalization.asStateFlow()
 
     override suspend fun setUseSambaCache(enabled: Boolean) {
         mutableUseSambaCache.value = enabled
@@ -3954,6 +3962,10 @@ private class FakePlaybackPreferencesStore(
 
     override suspend fun setAutoPlayOnStartup(enabled: Boolean) {
         mutableAutoPlayOnStartup.value = enabled
+    }
+
+    override suspend fun setVolumeNormalization(enabled: Boolean) {
+        mutableVolumeNormalization.value = enabled
     }
 }
 

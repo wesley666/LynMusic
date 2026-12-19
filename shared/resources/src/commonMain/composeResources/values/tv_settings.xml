@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="tv_general_settings_description">Choose the display language and adjust volume normalization.</string>
     <string name="tv_source_add_hint">Add a local folder, Samba, WebDAV, Navidrome, Subsonic, Emby, or FN Music source to start scanning music.</string>
     <string name="tv_source_add_and_scan">Add and scan</string>
     <string name="tv_source_add_named_type">Add %1$s source</string>

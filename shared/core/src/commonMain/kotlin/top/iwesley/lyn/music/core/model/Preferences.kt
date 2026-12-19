@@ -157,6 +157,12 @@ interface AutoPlayOnStartupPreferencesStore {
     suspend fun setAutoPlayOnStartup(enabled: Boolean)
 }
 
+interface VolumeNormalizationPreferencesStore {
+    val volumeNormalization: StateFlow<Boolean>
+
+    suspend fun setVolumeNormalization(enabled: Boolean)
+}
+
 interface AutoOpenPlayerOnStartupPreferencesStore {
     val autoOpenPlayerOnStartup: StateFlow<Boolean>
 
@@ -250,6 +256,11 @@ object UnsupportedAutoPlayOnStartupPreferencesStore : AutoPlayOnStartupPreferenc
     override suspend fun setAutoPlayOnStartup(enabled: Boolean) {
         mutableAutoPlayOnStartup.value = enabled
     }
+}
+
+object UnsupportedVolumeNormalizationPreferencesStore : VolumeNormalizationPreferencesStore {
+    override val volumeNormalization: StateFlow<Boolean> = MutableStateFlow(false)
+    override suspend fun setVolumeNormalization(enabled: Boolean) = Unit
 }
 
 object UnsupportedKeepScreenOnInPlayerPreferencesStore : KeepScreenOnInPlayerPreferencesStore {

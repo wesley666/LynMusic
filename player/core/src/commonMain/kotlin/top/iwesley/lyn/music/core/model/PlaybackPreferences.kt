@@ -2,7 +2,7 @@ package top.iwesley.lyn.music.core.model
 
 import kotlinx.coroutines.flow.StateFlow
 
-interface PlaybackPreferencesStore : AutoPlayOnStartupPreferencesStore {
+interface PlaybackPreferencesStore : AutoPlayOnStartupPreferencesStore, VolumeNormalizationPreferencesStore {
     val useSambaCache: StateFlow<Boolean>
     val playbackVolume: StateFlow<Float>
 

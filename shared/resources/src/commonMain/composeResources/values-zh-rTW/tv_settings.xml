@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="tv_general_settings_description">設定介面語言與音量平衡。</string>
     <string name="tv_source_add_hint">新增本機資料夾、Samba、WebDAV、Navidrome、Subsonic、Emby 或飛牛音樂 後，曲庫會開始掃描音樂。</string>
     <string name="tv_source_add_and_scan">新增並掃描</string>
     <string name="tv_source_add_named_type">新增%1$s來源</string>

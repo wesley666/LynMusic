@@ -1,5 +1,6 @@
 package top.iwesley.lyn.music.data.repository
 
+import top.iwesley.lyn.music.core.model.ReplayGainInfo
 import top.iwesley.lyn.music.core.model.ArtworkWritePolicy
 import top.iwesley.lyn.music.core.model.ArtworkCacheResult
 
@@ -41,6 +42,7 @@ import top.iwesley.lyn.music.core.model.Artist
 import top.iwesley.lyn.music.core.model.AutoOpenPlayerOnStartupPreferencesStore
 import top.iwesley.lyn.music.core.model.KeepScreenOnInPlayerPreferencesStore
 import top.iwesley.lyn.music.core.model.AutoPlayOnStartupPreferencesStore
+import top.iwesley.lyn.music.core.model.VolumeNormalizationPreferencesStore
 import top.iwesley.lyn.music.core.model.AppDisplayPreferencesStore
 import top.iwesley.lyn.music.core.model.AppDisplayScalePreset
 import top.iwesley.lyn.music.core.model.CompactPlayerLyricsPreferencesStore
@@ -118,6 +120,7 @@ import top.iwesley.lyn.music.core.model.UnsupportedAppDisplayPreferencesStore
 import top.iwesley.lyn.music.core.model.UnsupportedAutoOpenPlayerOnStartupPreferencesStore
 import top.iwesley.lyn.music.core.model.UnsupportedKeepScreenOnInPlayerPreferencesStore
 import top.iwesley.lyn.music.core.model.UnsupportedAutoPlayOnStartupPreferencesStore
+import top.iwesley.lyn.music.core.model.UnsupportedVolumeNormalizationPreferencesStore
 import top.iwesley.lyn.music.core.model.UnsupportedCompactPlayerLyricsPreferencesStore
 import top.iwesley.lyn.music.core.model.UnsupportedDesktopLyricsPreferencesStore
 import top.iwesley.lyn.music.core.model.UnsupportedNotificationLyricsPreferencesStore
@@ -603,6 +606,7 @@ interface SettingsRepository : PlayerToolbarPreferencesStore {
     val showNotificationLyrics: StateFlow<Boolean>
     val showMenuBarLyricsControls: StateFlow<Boolean>
     val autoPlayOnStartup: StateFlow<Boolean>
+    val volumeNormalization: StateFlow<Boolean>
     val autoOpenPlayerOnStartup: StateFlow<Boolean>
     val keepScreenOnInPlayer: StateFlow<Boolean>
     val minimizeWindowOnClose: StateFlow<Boolean>
@@ -625,6 +629,7 @@ interface SettingsRepository : PlayerToolbarPreferencesStore {
     suspend fun setShowNotificationLyrics(enabled: Boolean)
     suspend fun setShowMenuBarLyricsControls(enabled: Boolean)
     suspend fun setAutoPlayOnStartup(enabled: Boolean)
+    suspend fun setVolumeNormalization(enabled: Boolean)
     suspend fun setAutoOpenPlayerOnStartup(enabled: Boolean)
     suspend fun setKeepScreenOnInPlayer(enabled: Boolean)
     suspend fun setMinimizeWindowOnClose(enabled: Boolean)
@@ -2663,7 +2668,11 @@ class RoomImportSourceRepository(
                         bitDepth,
                         samplingRate,
                         bitRate,
-                        channelCount
+                        channelCount,
+                        replayGainTrackGain,
+                        replayGainTrackPeak,
+                        replayGainAlbumGain,
+                        replayGainAlbumPeak
                     )
                     SELECT
                         id,
@@ -2685,7 +2694,11 @@ class RoomImportSourceRepository(
                         bitDepth,
                         samplingRate,
                         bitRate,
-                        channelCount
+                        channelCount,
+                        replayGainTrackGain,
+                        replayGainTrackPeak,
+                        replayGainAlbumGain,
+                        replayGainAlbumPeak
                     FROM import_track_stage
                     WHERE scanId = ? AND sourceId = ?
                     """.trimIndent(),
@@ -2806,6 +2819,8 @@ class DefaultSettingsRepository(
         UnsupportedMenuBarLyricsControlsPreferencesStore,
     private val autoPlayOnStartupPreferencesStore: AutoPlayOnStartupPreferencesStore =
         UnsupportedAutoPlayOnStartupPreferencesStore,
+    private val volumeNormalizationPreferencesStore: VolumeNormalizationPreferencesStore =
+        UnsupportedVolumeNormalizationPreferencesStore,
     private val autoOpenPlayerOnStartupPreferencesStore: AutoOpenPlayerOnStartupPreferencesStore =
         UnsupportedAutoOpenPlayerOnStartupPreferencesStore,
     private val keepScreenOnInPlayerPreferencesStore: KeepScreenOnInPlayerPreferencesStore =
@@ -2839,6 +2854,8 @@ class DefaultSettingsRepository(
         menuBarLyricsControlsPreferencesStore.showMenuBarLyricsControls
     override val autoPlayOnStartup: StateFlow<Boolean> =
         autoPlayOnStartupPreferencesStore.autoPlayOnStartup
+    override val volumeNormalization: StateFlow<Boolean> =
+        volumeNormalizationPreferencesStore.volumeNormalization
     override val autoOpenPlayerOnStartup: StateFlow<Boolean> =
         autoOpenPlayerOnStartupPreferencesStore.autoOpenPlayerOnStartup
     override val keepScreenOnInPlayer: StateFlow<Boolean> =
@@ -2910,6 +2927,10 @@ class DefaultSettingsRepository(
 
     override suspend fun setAutoPlayOnStartup(enabled: Boolean) {
         autoPlayOnStartupPreferencesStore.setAutoPlayOnStartup(enabled)
+    }
+
+    override suspend fun setVolumeNormalization(enabled: Boolean) {
+        volumeNormalizationPreferencesStore.setVolumeNormalization(enabled)
     }
 
     override suspend fun setAutoOpenPlayerOnStartup(enabled: Boolean) {
@@ -4610,6 +4631,10 @@ internal fun ImportedTrackCandidate.toTrackEntity(
         samplingRate = samplingRate,
         bitRate = bitRate,
         channelCount = channelCount,
+        replayGainTrackGain = replayGain?.trackGain,
+        replayGainTrackPeak = replayGain?.trackPeak,
+        replayGainAlbumGain = replayGain?.albumGain,
+        replayGainAlbumPeak = replayGain?.albumPeak,
     )
 }
 
@@ -4636,6 +4661,10 @@ private fun TrackEntity.toImportTrackStageEntity(scanId: String): ImportTrackSta
         samplingRate = samplingRate,
         bitRate = bitRate,
         channelCount = channelCount,
+        replayGainTrackGain = replayGainTrackGain,
+        replayGainTrackPeak = replayGainTrackPeak,
+        replayGainAlbumGain = replayGainAlbumGain,
+        replayGainAlbumPeak = replayGainAlbumPeak,
     )
 }
 
@@ -4819,6 +4848,9 @@ fun TrackEntity.toDomain(artworkOverrideLocator: String? = null): Track {
         samplingRate = samplingRate,
         bitRate = bitRate,
         channelCount = channelCount,
+        replayGain = if (replayGainTrackGain != null || replayGainAlbumGain != null) {
+            ReplayGainInfo(replayGainTrackGain, replayGainTrackPeak, replayGainAlbumGain, replayGainAlbumPeak)
+        } else null,
         albumId = albumId,
         artistId = artistId,
     )

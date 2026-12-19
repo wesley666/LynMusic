@@ -645,6 +645,27 @@ class SettingsStoreTest : UiResourceTest() {
     }
 
     @Test
+    fun `updating volume normalization preference writes through immediately`() = runTest {
+        val repository = FakeSettingsRepository()
+        val scope = CoroutineScope(StandardTestDispatcher(testScheduler) + SupervisorJob())
+        val store = SettingsStore(repository, scope)
+
+        advanceUntilIdle()
+        assertFalse(store.state.value.volumeNormalization)
+
+        store.dispatch(SettingsIntent.VolumeNormalizationChanged(true))
+        advanceUntilIdle()
+        assertTrue(store.state.value.volumeNormalization)
+        assertTrue(repository.currentVolumeNormalization())
+
+        store.dispatch(SettingsIntent.VolumeNormalizationChanged(false))
+        advanceUntilIdle()
+        assertFalse(store.state.value.volumeNormalization)
+        assertFalse(repository.currentVolumeNormalization())
+        scope.cancel()
+    }
+
+    @Test
     fun `auto open player on startup preference defaults to false`() = runTest {
         val repository = FakeSettingsRepository()
         val scope = CoroutineScope(StandardTestDispatcher(testScheduler) + SupervisorJob())
@@ -2299,6 +2320,7 @@ private class FakeSettingsRepository(
     showDesktopLyrics: Boolean = false,
     showMenuBarLyricsControls: Boolean = false,
     autoPlayOnStartup: Boolean = false,
+    volumeNormalization: Boolean = false,
     autoOpenPlayerOnStartup: Boolean = false,
     minimizeWindowOnClose: Boolean = DEFAULT_MINIMIZE_WINDOW_ON_CLOSE,
     useAndroidExtensionDecoder: Boolean = false,
@@ -2323,6 +2345,7 @@ private class FakeSettingsRepository(
     private val mutableShowDesktopLyrics = MutableStateFlow(showDesktopLyrics)
     private val mutableShowMenuBarLyricsControls = MutableStateFlow(showMenuBarLyricsControls)
     private val mutableAutoPlayOnStartup = MutableStateFlow(autoPlayOnStartup)
+    private val mutableVolumeNormalization = MutableStateFlow(volumeNormalization)
     private val mutableAutoOpenPlayerOnStartup = MutableStateFlow(autoOpenPlayerOnStartup)
     private val mutableMinimizeWindowOnClose = MutableStateFlow(minimizeWindowOnClose)
     private val mutableUseAndroidExtensionDecoder = MutableStateFlow(useAndroidExtensionDecoder)
@@ -2349,6 +2372,7 @@ private class FakeSettingsRepository(
     override val showMenuBarLyricsControls: StateFlow<Boolean> =
         mutableShowMenuBarLyricsControls.asStateFlow()
     override val autoPlayOnStartup: StateFlow<Boolean> = mutableAutoPlayOnStartup.asStateFlow()
+    override val volumeNormalization: StateFlow<Boolean> = mutableVolumeNormalization.asStateFlow()
     override val autoOpenPlayerOnStartup: StateFlow<Boolean> =
         mutableAutoOpenPlayerOnStartup.asStateFlow()
     override val minimizeWindowOnClose: StateFlow<Boolean> = mutableMinimizeWindowOnClose.asStateFlow()
@@ -2375,6 +2399,7 @@ private class FakeSettingsRepository(
     fun currentShowDesktopLyrics(): Boolean = mutableShowDesktopLyrics.value
     fun currentShowMenuBarLyricsControls(): Boolean = mutableShowMenuBarLyricsControls.value
     fun currentAutoPlayOnStartup(): Boolean = mutableAutoPlayOnStartup.value
+    fun currentVolumeNormalization(): Boolean = mutableVolumeNormalization.value
     fun currentAutoOpenPlayerOnStartup(): Boolean = mutableAutoOpenPlayerOnStartup.value
     fun currentMinimizeWindowOnClose(): Boolean = mutableMinimizeWindowOnClose.value
     fun currentUseAndroidExtensionDecoder(): Boolean = mutableUseAndroidExtensionDecoder.value
@@ -2411,6 +2436,10 @@ private class FakeSettingsRepository(
 
     override suspend fun setAutoPlayOnStartup(enabled: Boolean) {
         mutableAutoPlayOnStartup.value = enabled
+    }
+
+    override suspend fun setVolumeNormalization(enabled: Boolean) {
+        mutableVolumeNormalization.value = enabled
     }
 
     override suspend fun setKeepScreenOnInPlayer(enabled: Boolean) {

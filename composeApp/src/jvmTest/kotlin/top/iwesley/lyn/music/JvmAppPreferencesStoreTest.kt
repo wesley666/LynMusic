@@ -22,6 +22,20 @@ import top.iwesley.lyn.music.feature.library.LibrarySourceFilter
 
 class JvmAppPreferencesStoreTest {
     @Test
+    fun normalizationDefaultsOffAndSurvivesRestart() = runTest {
+        val directory = Files.createTempDirectory("lynmusic-normalization")
+        try {
+            val file = directory.resolve("settings.properties").toFile()
+            val store = JvmAppPreferencesStore(file)
+            assertFalse(store.volumeNormalization.value)
+            store.setVolumeNormalization(true)
+            assertTrue(JvmAppPreferencesStore(file).volumeNormalization.value)
+        } finally {
+            directory.toFile().deleteRecursively()
+        }
+    }
+
+    @Test
     fun `conditional source updates reject stale values and preserve selection after reload`() = runTest {
         val temporaryDirectory = Files.createTempDirectory("lynmusic-source-filter-conditional")
         try {

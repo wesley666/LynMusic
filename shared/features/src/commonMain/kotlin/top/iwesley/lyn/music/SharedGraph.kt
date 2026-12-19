@@ -14,6 +14,7 @@ import top.iwesley.lyn.music.core.model.ArtworkCacheStore
 import top.iwesley.lyn.music.core.model.AutoOpenPlayerOnStartupPreferencesStore
 import top.iwesley.lyn.music.core.model.KeepScreenOnInPlayerPreferencesStore
 import top.iwesley.lyn.music.core.model.AutoPlayOnStartupPreferencesStore
+import top.iwesley.lyn.music.core.model.VolumeNormalizationPreferencesStore
 import top.iwesley.lyn.music.core.model.AppStorageGateway
 import top.iwesley.lyn.music.core.model.AppDataLocationPlatformService
 import top.iwesley.lyn.music.core.model.CompositePlaybackStatsReporter
@@ -57,6 +58,7 @@ import top.iwesley.lyn.music.core.model.UnsupportedAppDisplayPreferencesStore
 import top.iwesley.lyn.music.core.model.UnsupportedAutoOpenPlayerOnStartupPreferencesStore
 import top.iwesley.lyn.music.core.model.UnsupportedKeepScreenOnInPlayerPreferencesStore
 import top.iwesley.lyn.music.core.model.UnsupportedAutoPlayOnStartupPreferencesStore
+import top.iwesley.lyn.music.core.model.UnsupportedVolumeNormalizationPreferencesStore
 import top.iwesley.lyn.music.core.model.UnsupportedCompactPlayerLyricsPreferencesStore
 import top.iwesley.lyn.music.core.model.UnsupportedDesktopLyricsPlatformService
 import top.iwesley.lyn.music.core.model.UnsupportedDesktopLyricsPreferencesStore
@@ -149,6 +151,8 @@ data class SharedRuntimeServices(
         UnsupportedMenuBarLyricsControlsPreferencesStore,
     val autoPlayOnStartupPreferencesStore: AutoPlayOnStartupPreferencesStore =
         UnsupportedAutoPlayOnStartupPreferencesStore,
+    val volumeNormalizationPreferencesStore: VolumeNormalizationPreferencesStore =
+        UnsupportedVolumeNormalizationPreferencesStore,
     val autoOpenPlayerOnStartupPreferencesStore: AutoOpenPlayerOnStartupPreferencesStore =
         UnsupportedAutoOpenPlayerOnStartupPreferencesStore,
     val keepScreenOnInPlayerPreferencesStore: KeepScreenOnInPlayerPreferencesStore =
@@ -265,6 +269,7 @@ fun buildSharedGraph(
         notificationLyricsPreferencesStore = runtimeServices.notificationLyricsPreferencesStore,
         menuBarLyricsControlsPreferencesStore = runtimeServices.menuBarLyricsControlsPreferencesStore,
         autoPlayOnStartupPreferencesStore = runtimeServices.autoPlayOnStartupPreferencesStore,
+        volumeNormalizationPreferencesStore = runtimeServices.volumeNormalizationPreferencesStore,
         autoOpenPlayerOnStartupPreferencesStore = runtimeServices.autoOpenPlayerOnStartupPreferencesStore,
         keepScreenOnInPlayerPreferencesStore = runtimeServices.keepScreenOnInPlayerPreferencesStore,
         windowClosePreferencesStore = runtimeServices.windowClosePreferencesStore,

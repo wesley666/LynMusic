@@ -1,5 +1,7 @@
 package top.iwesley.lyn.music.domain
 
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -14,6 +16,22 @@ import top.iwesley.lyn.music.core.model.LyricsRequest
 import top.iwesley.lyn.music.core.model.NavidromeSourceDraft
 
 class NavidromeEngineTest {
+    @Test
+    fun replayGainComesFromNativeOrOpenSubsonicFields() = runTest {
+        val page = """[{"id":"a","path":"a.flac","rgTrackGain":-4.5,"rgTrackPeak":0.81,"rgAlbumGain":0}]"""
+        val http = ProbeNavidromeHttpClient("1", songPages = listOf(page))
+        val scan = scanNavidromeLibrary(navidromeDraft(), "source", http, setOf("flac"))
+        val gain = scan.tracks.single().replayGain
+        assertEquals(-4.5, gain?.trackGain)
+        assertEquals(0.81, gain?.trackPeak)
+        assertEquals(0.0, gain?.albumGain)
+        val song = Json.parseToJsonElement("""{"replayGain":{"trackGain":0,"albumGain":-2,"trackPeak":0}}""")
+        val tags = song.jsonObject.subsonicReplayGain()
+        assertEquals(0.0, tags?.targetDb())
+        assertNull(tags?.trackPeak)
+        assertNull(Json.parseToJsonElement("""{"replayGain":{"fallbackGain":-7}}""").jsonObject.subsonicReplayGain())
+    }
+
     private val resolved = NavidromeResolvedSource("https://navidrome.example", username = "user", password = "password")
 
     @Test

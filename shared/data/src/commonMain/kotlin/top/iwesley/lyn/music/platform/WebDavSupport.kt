@@ -84,6 +84,7 @@ fun buildWebDavImportedTrackCandidate(
         durationMs = metadata.durationMs?.coerceAtLeast(0L) ?: 0L,
         trackNumber = metadata.trackNumber,
         discNumber = metadata.discNumber,
+        replayGain = metadata.replayGain,
         mediaLocator = buildWebDavLocator(sourceId, resource.relativePath),
         relativePath = resource.relativePath,
         artworkLocator = artworkLocator,

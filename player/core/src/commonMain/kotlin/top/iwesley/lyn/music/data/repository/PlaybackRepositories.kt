@@ -1,5 +1,6 @@
 package top.iwesley.lyn.music.data.repository
 
+import top.iwesley.lyn.music.core.model.ReplayGainInfo
 import top.iwesley.lyn.music.core.model.UiText
 import top.iwesley.lyn.music.core.model.playbackLoadFailureText
 import kotlinx.coroutines.CoroutineScope
@@ -1404,6 +1405,7 @@ private data class PlaybackQueueTrackSnapshot(
     val albumId: String?,
     val artistId: String?,
     val remoteFavoriteHint: Boolean?,
+    val replayGain: ReplayGainInfo?,
 )
 
 private data class RestoredPlaybackQueueTrack(
@@ -1499,6 +1501,17 @@ private fun Track.appendPlaybackQueueTrackSnapshotJsonTo(builder: StringBuilder)
     appendOptionalStringField("artworkLocator", artworkLocator)
     appendOptionalStringField("albumId", albumId)
     appendOptionalStringField("artistId", artistId)
+    replayGain?.let { gain ->
+        fun appendGain(name: String, value: Double?) {
+            if (value == null || !value.isFinite()) return
+            appendName(name)
+            builder.append(value)
+        }
+        appendGain("rgTrackGain", gain.trackGain)
+        appendGain("rgTrackPeak", gain.trackPeak)
+        appendGain("rgAlbumGain", gain.albumGain)
+        appendGain("rgAlbumPeak", gain.albumPeak)
+    }
     remoteFavoriteHint?.let {
         appendName("remoteFavoriteHint")
         builder.append(it)
@@ -1549,6 +1562,7 @@ private fun PlaybackQueueTrackSnapshot.toTrack(): Track? {
         albumId = albumId?.trim()?.takeIf { it.isNotBlank() },
         artistId = artistId?.trim()?.takeIf { it.isNotBlank() },
         remoteFavoriteHint = remoteFavoriteHint,
+        replayGain = replayGain,
     )
 }
 
@@ -1566,6 +1580,10 @@ private fun JsonObject.toPlaybackQueueTrackSnapshot(): PlaybackQueueTrackSnapsho
         albumId = stringOrNull("albumId"),
         artistId = stringOrNull("artistId"),
         remoteFavoriteHint = booleanOrNull("remoteFavoriteHint"),
+        replayGain = ReplayGainInfo.parse(
+            stringOrNull("rgTrackGain"), stringOrNull("rgTrackPeak"),
+            stringOrNull("rgAlbumGain"), stringOrNull("rgAlbumPeak"),
+        ),
     )
 }
 

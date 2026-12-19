@@ -13,6 +13,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -31,18 +32,23 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import top.iwesley.lyn.music.core.model.DEFAULT_PLAYBACK_VOLUME
 import top.iwesley.lyn.music.core.model.DesktopVlcPreferencesStore
+import top.iwesley.lyn.music.core.model.NoopDiagnosticLogger
 import top.iwesley.lyn.music.core.model.PlaybackLoadToken
 import top.iwesley.lyn.music.core.model.PlaybackPreferencesStore
+import top.iwesley.lyn.music.core.model.ReplayGainInfo
 import top.iwesley.lyn.music.core.model.Track
 import top.iwesley.lyn.music.core.model.AppLanguage
 import top.iwesley.lyn.music.core.model.resolveUiText
 import top.iwesley.lyn.music.core.model.normalizePlaybackVolume
 import top.iwesley.lyn.music.data.db.LynMusicDatabase
+import top.iwesley.lyn.music.data.db.OfflineDownloadEntity
 import top.iwesley.lyn.music.data.db.buildLynMusicDatabase
+import top.iwesley.lyn.music.platform.JvmAudioTagReader
 import top.iwesley.lyn.music.platform.JvmPlaybackGateway
 import top.iwesley.lyn.music.platform.JvmVlcPlaybackMedia
 import top.iwesley.lyn.music.platform.JvmVlcPlaybackRuntime
 import top.iwesley.lyn.music.platform.JvmVlcRuntimeInitializationResult
+import top.iwesley.lyn.music.platform.vlcReplayGainPreamp
 import uk.co.caprica.vlcj.log.LogEventListener
 import uk.co.caprica.vlcj.media.MediaEventAdapter
 import uk.co.caprica.vlcj.media.callback.CallbackMedia
@@ -50,6 +56,189 @@ import uk.co.caprica.vlcj.player.base.MediaPlayerEventAdapter
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class JvmPlaybackGatewayVlcInitializationTest {
+    private fun taggedMp3Header(): ByteArray {
+        val payload = "\u0000REPLAYGAIN_TRACK_GAIN\u0000-6 dB\u0000".encodeToByteArray()
+        val frame = "TXXX".encodeToByteArray() + byteArrayOf(0, 0, 0, payload.size.toByte(), 0, 0) + payload
+        return "ID3".encodeToByteArray() + byteArrayOf(3, 0, 0, 0, 0, 0, frame.size.toByte()) + frame
+    }
+
+    @Test
+    fun normalizationHonorsFileBeforeServerAndClearsOnNextTrack() = runTest {
+        val database = createVlcGatewayTestDatabase()
+        val runtime = FakeVlcPlaybackRuntime()
+        val preferences = FakePlaybackPreferencesStore()
+        val gateway = createGateway(database, preferences, runtimeDispatcher = UnconfinedTestDispatcher(testScheduler)) {
+            JvmVlcRuntimeInitializationResult(runtime, "/auto/vlc/lib", null, "/auto/vlc/lib")
+        }
+        val file = Files.createTempFile("lyn-gain", ".mp3")
+        try {
+            Files.write(file, taggedMp3Header())
+            val imported = JvmAudioTagReader.readRemoteSnippet(file, "song.mp3", NoopDiagnosticLogger)
+            assertEquals(-6.0, imported.replayGain?.trackGain)
+            val server = sampleVlcGatewayTrack("server").copy(replayGain = ReplayGainInfo(trackGain = -4.0))
+            val tagged = server.copy(mediaLocator = file.toUri().toString())
+            runCurrent()
+            gateway.load(tagged, true, 0L, PlaybackLoadToken())
+            assertEquals(0.0, runtime.gain)
+            for (enabled in listOf(true, false, true)) {
+                preferences.setVolumeNormalization(enabled)
+                runCurrent()
+                assertEquals(if (enabled) -6.0 else 0.0, runtime.gain)
+            }
+            assertEquals(1, runtime.startCalls.size)
+            gateway.load(server, false, 0L, PlaybackLoadToken())
+            gateway.load(sampleVlcGatewayTrack("plain"), true, 0L, PlaybackLoadToken())
+            assertEquals(listOf(0.0, -4.0, 0.0), runtime.gainsAtStart)
+        } finally {
+            gateway.release()
+            database.close()
+            Files.deleteIfExists(file)
+        }
+    }
+
+    @Test
+    fun normalizationReusesOnlyUnchangedIndexedFilesAndSkipsUnsupportedFormats() {
+        val directory = Files.createTempDirectory("lyn-gain")
+        try {
+            val file = Files.write(directory.resolve("song.MP3"), taggedMp3Header())
+            val indexed = sampleVlcGatewayTrack("indexed").copy(
+                mediaLocator = file.toString(),
+                sizeBytes = Files.size(file),
+                modifiedAt = Files.getLastModifiedTime(file).toMillis(),
+                replayGain = ReplayGainInfo(-6.0),
+            )
+            assertSame(indexed.replayGain, JvmAudioTagReader.readPlaybackReplayGain(file, indexed))
+            val stale = indexed.copy(replayGain = ReplayGainInfo(-3.0))
+            for (track in listOf(
+                stale.copy(sizeBytes = stale.sizeBytes + 1),
+                stale.copy(modifiedAt = stale.modifiedAt - 1),
+                indexed.copy(replayGain = null),
+            )) {
+                assertEquals(-6.0, JvmAudioTagReader.readPlaybackReplayGain(file, track)?.trackGain)
+            }
+            // The generic probe would find ID3 here if the unsupported file were opened.
+            val unsupported = Files.copy(file, directory.resolve("song.m4a"))
+            assertNull(JvmAudioTagReader.readPlaybackReplayGain(unsupported))
+            assertSame(stale.replayGain, JvmAudioTagReader.readPlaybackReplayGain(unsupported, stale))
+            assertSame(stale.replayGain, JvmAudioTagReader.readPlaybackReplayGain(directory.resolve("missing.mp3"), stale))
+            val truncated = Files.write(directory.resolve("truncated.mp3"), taggedMp3Header().copyOf(10))
+            assertSame(stale.replayGain, JvmAudioTagReader.readPlaybackReplayGain(truncated, stale))
+            val unknown = Files.copy(file, directory.resolve("offline.audio"))
+            assertEquals(-6.0, JvmAudioTagReader.readPlaybackReplayGain(unknown)?.trackGain)
+        } finally {
+            directory.toFile().deleteRecursively()
+        }
+    }
+
+    @Test
+    fun normalizationClearsIndexedFlacGainOnlyAfterReadingCompleteComments() {
+        val file = Files.createTempFile("lyn-gain-local", ".flac")
+        try {
+            val indexed = sampleVlcGatewayTrack("local").copy(
+                mediaLocator = file.toString(),
+                sizeBytes = 1000L,
+                replayGain = ReplayGainInfo(-6.0),
+            )
+            val streamInfo = "fLaC".encodeToByteArray() + byteArrayOf(0, 0, 0, 34) + ByteArray(34)
+            val comments = byteArrayOf(0x84.toByte(), 0, 0, 8) + ByteArray(8)
+            Files.write(file, streamInfo + comments.copyOf(comments.size - 1))
+            assertSame(indexed.replayGain, JvmAudioTagReader.readPlaybackReplayGain(file, indexed))
+            Files.write(file, streamInfo + comments)
+            assertNull(JvmAudioTagReader.readPlaybackReplayGain(file, indexed))
+        } finally {
+            Files.deleteIfExists(file)
+        }
+    }
+
+    @Test
+    fun normalizationClearsRemovedLocalTagsWithoutRescanning() = runTest {
+        val database = createVlcGatewayTestDatabase()
+        val runtime = FakeVlcPlaybackRuntime()
+        val preferences = FakePlaybackPreferencesStore()
+        preferences.setVolumeNormalization(true)
+        val gateway = createGateway(database, preferences, runtimeDispatcher = UnconfinedTestDispatcher(testScheduler)) {
+            JvmVlcRuntimeInitializationResult(runtime, "/auto/vlc/lib", null, "/auto/vlc/lib")
+        }
+        val file = Files.createTempFile("lyn-gain-local", ".mp3")
+        try {
+            val audio = byteArrayOf(0xff.toByte(), 0xfb.toByte(), 0x90.toByte(), 0x64) + ByteArray(413)
+            Files.write(file, taggedMp3Header() + audio)
+            val indexed = sampleVlcGatewayTrack("local").copy(
+                mediaLocator = file.toString(),
+                sizeBytes = Files.size(file),
+                modifiedAt = Files.getLastModifiedTime(file).toMillis(),
+                replayGain = ReplayGainInfo(-6.0),
+            )
+            runCurrent()
+            gateway.load(indexed, true, 0L, PlaybackLoadToken())
+            Files.write(file, audio)
+            gateway.load(indexed, true, 0L, PlaybackLoadToken())
+            assertEquals(listOf(-6.0, 0.0), runtime.gainsAtStart)
+            preferences.setVolumeNormalization(false)
+            runCurrent()
+            preferences.setVolumeNormalization(true)
+            runCurrent()
+            assertEquals(0.0, runtime.gain)
+        } finally {
+            gateway.release()
+            database.close()
+            Files.deleteIfExists(file)
+        }
+    }
+
+    @Test
+    fun normalizationProbesOfflineCopyEvenWhenSizeAndTimeMatchServerTrack() = runTest {
+        val database = createVlcGatewayTestDatabase()
+        val runtime = FakeVlcPlaybackRuntime()
+        val preferences = FakePlaybackPreferencesStore()
+        preferences.setVolumeNormalization(true)
+        val gateway = createGateway(database, preferences, runtimeDispatcher = UnconfinedTestDispatcher(testScheduler)) {
+            JvmVlcRuntimeInitializationResult(runtime, "/auto/vlc/lib", null, "/auto/vlc/lib")
+        }
+        val file = Files.createTempFile("lyn-gain-offline", ".mp3")
+        try {
+            Files.write(file, taggedMp3Header())
+            val track = sampleVlcGatewayTrack("offline").copy(
+                mediaLocator = "lynmusic-navidrome://nav/song",
+                sizeBytes = Files.size(file),
+                modifiedAt = Files.getLastModifiedTime(file).toMillis(),
+                replayGain = ReplayGainInfo(-4.0),
+            )
+            database.offlineDownloadDao().upsert(
+                OfflineDownloadEntity(
+                    trackId = track.id,
+                    sourceId = track.sourceId,
+                    originalMediaLocator = track.mediaLocator,
+                    localMediaLocator = file.toString(),
+                    quality = "Original",
+                    status = "Completed",
+                    downloadedBytes = track.sizeBytes,
+                    totalBytes = track.sizeBytes,
+                    updatedAt = track.modifiedAt,
+                    errorMessage = null,
+                ),
+            )
+            runCurrent()
+            gateway.load(track, true, 0L, PlaybackLoadToken())
+            Files.write(file, ByteArray(417))
+            gateway.load(track, true, 0L, PlaybackLoadToken())
+            assertEquals(listOf(-6.0, -4.0), runtime.gainsAtStart)
+        } finally {
+            gateway.release()
+            database.close()
+            Files.deleteIfExists(file)
+        }
+    }
+
+    @Test
+    fun normalizationMapsFlatVlcPreampWithinNativeLimits() {
+        assertNull(vlcReplayGainPreamp(0.0))
+        assertEquals(6.0412f, checkNotNull(vlcReplayGainPreamp(-6.0)), 0.0001f)
+        assertEquals(20f, vlcReplayGainPreamp(10.0))
+        assertEquals(-20f, vlcReplayGainPreamp(-40.0))
+    }
+
+
     @Test fun rejectedMediaLoadKeepsLocalizedErrorForPlayingAndPausedLoads() = runTest {
         for (playWhenReady in listOf(true, false)) {
             val database = createVlcGatewayTestDatabase()
@@ -566,6 +755,9 @@ private class FakeVlcPlaybackRuntime(
     private val nativeCallDelayMs: Long = 0L,
     private val startSucceeds: Boolean = true,
 ) : JvmVlcPlaybackRuntime {
+    var gain = 0.0
+    val gainsAtStart = mutableListOf<Double>()
+    override fun setReplayGain(db: Double) = recordNativeCall { gain = db }
     val startCalls = mutableListOf<RuntimeStartCall>()
     val seekCalls = mutableListOf<Long>()
     val blockedStopEntered = CountDownLatch(1)
@@ -608,11 +800,13 @@ private class FakeVlcPlaybackRuntime(
     }
 
     override fun start(media: JvmVlcPlaybackMedia): Boolean = recordNativeCall {
+        gainsAtStart += gain
         startCalls += RuntimeStartCall(media.sourceDescription(), playWhenReady = true)
         startSucceeds
     }
 
     override fun startPaused(media: JvmVlcPlaybackMedia): Boolean = recordNativeCall {
+        gainsAtStart += gain
         startCalls += RuntimeStartCall(media.sourceDescription(), playWhenReady = false)
         startSucceeds
     }
@@ -673,10 +867,12 @@ private class FakePlaybackPreferencesStore : PlaybackPreferencesStore {
     private val mutableUseSambaCache = MutableStateFlow(false)
     private val mutablePlaybackVolume = MutableStateFlow(DEFAULT_PLAYBACK_VOLUME)
     private val mutableAutoPlayOnStartup = MutableStateFlow(false)
+    private val mutableVolumeNormalization = MutableStateFlow(false)
 
     override val useSambaCache: StateFlow<Boolean> = mutableUseSambaCache.asStateFlow()
     override val playbackVolume: StateFlow<Float> = mutablePlaybackVolume.asStateFlow()
     override val autoPlayOnStartup: StateFlow<Boolean> = mutableAutoPlayOnStartup.asStateFlow()
+    override val volumeNormalization: StateFlow<Boolean> = mutableVolumeNormalization.asStateFlow()
 
     override suspend fun setUseSambaCache(enabled: Boolean) {
         mutableUseSambaCache.value = enabled
@@ -688,6 +884,10 @@ private class FakePlaybackPreferencesStore : PlaybackPreferencesStore {
 
     override suspend fun setAutoPlayOnStartup(enabled: Boolean) {
         mutableAutoPlayOnStartup.value = enabled
+    }
+
+    override suspend fun setVolumeNormalization(enabled: Boolean) {
+        mutableVolumeNormalization.value = enabled
     }
 }
 

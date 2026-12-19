@@ -7,6 +7,31 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class RemoteAudioMetadataProbeTest {
+    @Test
+    fun replayGainIsReadFromId3v22TxxFrames() {
+        fun txx(key: String, value: String): ByteArray {
+            val payload = byteArrayOf(0) + ascii(key) + byteArrayOf(0) + ascii(value)
+            return ascii("TXX") + byteArrayOf(0, 0, payload.size.toByte()) + payload
+        }
+        val frames = txx("REPLAYGAIN_TRACK_GAIN", "-6.25 dB") + txx("REPLAYGAIN_TRACK_PEAK", "0.9")
+        val tags = RemoteAudioMetadataProbe.parse("legacy.mp3", buildId3Tag(2, frames))?.replayGain
+        assertEquals(-6.25, tags?.trackGain)
+        assertEquals(0.9, tags?.trackPeak)
+    }
+
+    @Test
+    fun replayGainIsReadFromUserTextFramesAndFlacComments() {
+        for (version in listOf(3, 4)) {
+            val payload = textFrame("TXXX", "replaygain_track_gain\u0000-6.25 db", version) +
+                textFrame("TXXX", "REPLAYGAIN_TRACK_PEAK\u00000.9", version)
+            val tags = RemoteAudioMetadataProbe.parse("test.mp3", buildId3Tag(version, payload))?.replayGain
+            assertEquals(-6.25, tags?.trackGain)
+            assertEquals(0.9, tags?.trackPeak)
+        }
+        val bytes = buildFlacFile(48_000, 480_000L, listOf("REPLAYGAIN_ALBUM_GAIN=+3 dB"), byteArrayOf(1))
+        assertEquals(3.0, RemoteAudioMetadataProbe.parse("test.flac", bytes)?.replayGain?.albumGain)
+    }
+
 
     @Test
     fun `mp3 parser expands id3 head and extracts artwork with unsynced lyrics`() {

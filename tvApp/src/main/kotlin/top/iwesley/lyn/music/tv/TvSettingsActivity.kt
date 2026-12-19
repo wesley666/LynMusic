@@ -289,7 +289,7 @@ private fun TvSettingsScreen(
                 .fillMaxHeight(),
         ) {
             when (selectedSection) {
-                TvSettingsSection.General -> TvLanguageSettingsPane(
+                TvSettingsSection.General -> TvGeneralSettingsPane(
                     state = settingsState,
                     onIntent = onSettingsIntent,
                     initialFocusRequester = contentInitialFocusRequester,
@@ -477,7 +477,7 @@ private fun TvSettingsSectionCard(
 }
 
 @Composable
-private fun TvLanguageSettingsPane(
+private fun TvGeneralSettingsPane(
     state: SettingsState,
     onIntent: (SettingsIntent) -> Unit,
     initialFocusRequester: FocusRequester,
@@ -486,7 +486,7 @@ private fun TvLanguageSettingsPane(
 ) {
     val listState = rememberLazyListState()
     val languages = top.iwesley.lyn.music.core.model.AppLanguage.entries
-    val keys = remember { languages.map { "language:${it.storageValue}" } }
+    val keys = remember { languages.map { "language:${it.storageValue}" } + "volumeNormalization" }
     val chain = rememberTvSettingsFocusChain(
         focusRows = keys.map { listOf(it) },
         initialFocusRequester = initialFocusRequester,
@@ -495,7 +495,12 @@ private fun TvLanguageSettingsPane(
         focusCoordinator = focusCoordinator,
     )
     LazyColumn(state = listState, verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        item { TvSettingsPaneHeader(uiString(Res.string.language_title), uiString(Res.string.language_description)) }
+        item {
+            TvSettingsPaneHeader(
+                uiString(Res.string.settings_general_title),
+                uiString(Res.string.tv_general_settings_description),
+            )
+        }
         items(languages.size) { index ->
             val language = languages[index]
             TvSettingsActionButton(
@@ -504,6 +509,22 @@ private fun TvLanguageSettingsPane(
                 focusKey = keys[index],
                 focusChain = chain,
             ) { color -> Text(top.iwesley.lyn.music.appLanguageLabel(language), color = color) }
+        }
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                TvSettingsSwitchRow(
+                    title = uiString(Res.string.volume_normalization_title),
+                    checked = state.volumeNormalization,
+                    onCheckedChange = { onIntent(SettingsIntent.VolumeNormalizationChanged(it)) },
+                    focusKey = keys.last(),
+                    focusChain = chain,
+                )
+                Text(
+                    text = uiString(Res.string.volume_normalization_hint),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
         }
     }
 }
@@ -3207,7 +3228,7 @@ private enum class TvSettingsSection(
     private val subtitleResource: org.jetbrains.compose.resources.StringResource,
     val icon: ImageVector,
 ) {
-    General(Res.string.settings_general_title, Res.string.language_description, Icons.Rounded.Settings),
+    General(Res.string.settings_general_title, Res.string.tv_general_settings_description, Icons.Rounded.Settings),
     Sources(Res.string.sources_title, Res.string.tv_source_import_title, Icons.Rounded.Folder),
     Storage(Res.string.settings_storage_management_title, Res.string.tv_storage_caches_title, Icons.Rounded.Storage),
     AboutDevice(Res.string.about_device_title, Res.string.tv_device_information_description, Icons.Rounded.Info),

@@ -747,6 +747,12 @@ private fun GeneralSettingsPane(
                 )
             }
         }
+        GeneralSwitchCard(
+            title = uiString(Res.string.volume_normalization_title),
+            hint = uiString(Res.string.volume_normalization_hint),
+            checked = state.volumeNormalization,
+            onCheckedChange = { onSettingsIntent(SettingsIntent.VolumeNormalizationChanged(it)) },
+        )
         if (showAutoOpenPlayerOnStartupSetting) {
             MainShellElevatedCard(shape = RoundedCornerShape(28.dp)) {
                 Row(

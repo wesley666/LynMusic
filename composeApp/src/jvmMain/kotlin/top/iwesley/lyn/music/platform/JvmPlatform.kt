@@ -67,6 +67,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import top.iwesley.lyn.music.SharedRuntimeServices
 import top.iwesley.lyn.music.buildPlayerAppComponent
@@ -324,6 +325,7 @@ fun createJvmAppComponent(
             desktopLyricsPreferencesStore = appPreferencesStore,
             menuBarLyricsControlsPreferencesStore = appPreferencesStore,
             autoPlayOnStartupPreferencesStore = appPreferencesStore,
+            volumeNormalizationPreferencesStore = appPreferencesStore,
             autoOpenPlayerOnStartupPreferencesStore = appPreferencesStore,
             windowClosePreferencesStore = appPreferencesStore,
             playerArtworkStylePreferencesStore = appPreferencesStore,
@@ -526,6 +528,7 @@ internal class JvmAppPreferencesStore(
     private val mutableDesktopLyricsPosition = MutableStateFlow(readDesktopLyricsPosition())
     private val mutableShowMenuBarLyricsControls = MutableStateFlow(readShowMenuBarLyricsControls())
     private val mutableAutoPlayOnStartup = MutableStateFlow(readAutoPlayOnStartup())
+    private val mutableVolumeNormalization = MutableStateFlow(readVolumeNormalization())
     private val mutableAutoOpenPlayerOnStartup = MutableStateFlow(readAutoOpenPlayerOnStartup())
     private val mutableMinimizeWindowOnClose = MutableStateFlow(readMinimizeWindowOnClose())
     private val mutableLibrarySourceFilter = MutableStateFlow(readLibrarySourceFilter(KEY_LIBRARY_SOURCE_FILTER))
@@ -564,6 +567,7 @@ internal class JvmAppPreferencesStore(
         mutableDesktopLyricsPosition.asStateFlow()
     override val showMenuBarLyricsControls: StateFlow<Boolean> = mutableShowMenuBarLyricsControls.asStateFlow()
     override val autoPlayOnStartup: StateFlow<Boolean> = mutableAutoPlayOnStartup.asStateFlow()
+    override val volumeNormalization: StateFlow<Boolean> = mutableVolumeNormalization.asStateFlow()
     override val autoOpenPlayerOnStartup: StateFlow<Boolean> =
         mutableAutoOpenPlayerOnStartup.asStateFlow()
     override val minimizeWindowOnClose: StateFlow<Boolean> = mutableMinimizeWindowOnClose.asStateFlow()
@@ -644,6 +648,13 @@ internal class JvmAppPreferencesStore(
         updateProperties(
             mutate = { setProperty(KEY_AUTO_PLAY_ON_STARTUP, enabled.toString()) },
             onPersisted = { mutableAutoPlayOnStartup.value = enabled },
+        )
+    }
+
+    override suspend fun setVolumeNormalization(enabled: Boolean) {
+        updateProperties(
+            mutate = { setProperty(KEY_VOLUME_NORMALIZATION, enabled.toString()) },
+            onPersisted = { mutableVolumeNormalization.value = enabled },
         )
     }
 
@@ -843,6 +854,10 @@ internal class JvmAppPreferencesStore(
 
     private fun readAutoPlayOnStartup(): Boolean {
         return loadProperties().getProperty(KEY_AUTO_PLAY_ON_STARTUP)?.toBooleanStrictOrNull() ?: false
+    }
+
+    private fun readVolumeNormalization(): Boolean {
+        return loadProperties().getProperty(KEY_VOLUME_NORMALIZATION)?.toBooleanStrictOrNull() ?: false
     }
 
     private fun readAutoOpenPlayerOnStartup(): Boolean {
@@ -1961,6 +1976,8 @@ internal class JvmPlaybackGateway(
     private val scope = CoroutineScope(SupervisorJob() + runtimeDispatcher)
     private val runtimeLock = Any()
     private val nativePlaybackMutex = Mutex()
+    // Read and replaced only under nativePlaybackMutex, independently of the user's volume.
+    private var currentReplayGainDb = 0.0
     private val pendingInitialSeekLock = Any()
     private var runtimeState: JvmVlcRuntimeState = JvmVlcRuntimeState.Initializing
     private var pendingLoad: PendingVlcLoad? = null
@@ -2020,6 +2037,14 @@ internal class JvmPlaybackGateway(
     init {
         logger.info(SAMBA_LOG_TAG) {
             "cache-dir path=${sambaCacheDir.absolutePath}"
+        }
+        scope.launch {
+            playbackPreferencesStore.volumeNormalization.collect {
+                nativePlaybackMutex.withLock {
+                    val runtime = synchronized(runtimeLock) { (runtimeState as? JvmVlcRuntimeState.Ready)?.runtime }
+                    if (runtime != null && currentReplayGainDb != 0.0) applyReplayGain(runtime)
+                }
+            }
         }
         scope.launch {
             val result = runCatching {
@@ -2249,6 +2274,7 @@ internal class JvmPlaybackGateway(
                 }
                 pendingSeek?.let(::replacePendingInitialSeek) ?: clearPendingInitialSeek()
                 val playbackMedia = JvmVlcPlaybackMedia.Source(candidate.value)
+                applyReplayGain(runtime)
                 started = if (retryPlayWhenReady) {
                     runtime.start(playbackMedia)
                 } else {
@@ -2431,6 +2457,14 @@ internal class JvmPlaybackGateway(
         runCatching(release)
     }
 
+    private fun applyReplayGain(runtime: JvmVlcPlaybackRuntime) {
+        val db = if (playbackPreferencesStore.volumeNormalization.value) currentReplayGainDb else 0.0
+        runCatching { runtime.setReplayGain(db) }.onFailure { error ->
+            runCatching { runtime.setReplayGain(0.0) }
+            logger.warn(VLC_LOG_TAG) { "replay-gain-unavailable reason=$error" }
+        }
+    }
+
     private suspend fun loadWithRuntime(
         runtime: JvmVlcPlaybackRuntime,
         track: Track,
@@ -2531,6 +2565,19 @@ internal class JvmPlaybackGateway(
                 sambaTarget != null -> JvmVlcPlaybackMedia.Callback(sambaTarget.media)
                 else -> JvmVlcPlaybackMedia.Source(actualPlaybackSource)
             }
+            val localPath = if (playbackMedia is JvmVlcPlaybackMedia.Source) {
+                resolveJvmLocalTrackPath(actualPlaybackSource)
+            } else null
+            val playbackGain = if (localPath == null) {
+                track.replayGain
+            } else withContext(Dispatchers.IO) {
+                // Only a separate copy can fall back to the original track's gain after a tag miss.
+                if (offlineTarget == null && actualPlaybackSource == track.mediaLocator) {
+                    JvmAudioTagReader.readPlaybackReplayGain(localPath, track)
+                } else {
+                    JvmAudioTagReader.readPlaybackReplayGain(localPath) ?: track.replayGain
+                }
+            }
             var loadSkipped = false
             val started = nativePlaybackMutex.withLock {
                 if (!loadToken.isCurrent()) {
@@ -2607,6 +2654,8 @@ internal class JvmPlaybackGateway(
                     null
                 }
                 initialSeekForLoad?.let(::replacePendingInitialSeek) ?: clearPendingInitialSeek()
+                currentReplayGainDb = playbackGain?.targetDb() ?: 0.0
+                applyReplayGain(runtime)
                 val mediaStarted = if (playWhenReady) {
                     runtime.start(playbackMedia)
                 } else {
@@ -3111,6 +3160,7 @@ internal interface JvmVlcPlaybackRuntime {
     fun canSeek(): Boolean
     fun setTime(positionMs: Long)
     fun setVolume(volumePercent: Int)
+    fun setReplayGain(db: Double)
     fun release()
 }
 
@@ -3147,6 +3197,10 @@ private data class PendingInitialSeek(
     val positionMs: Long,
     val loadToken: PlaybackLoadToken,
 )
+
+// VLC 3 single-pass equalizer attenuates its flat signal by 0.25 (-12.04 dB).
+internal fun vlcReplayGainPreamp(db: Double): Float? =
+    if (db == 0.0) null else (db + 12.04119982656).coerceIn(-20.0, 20.0).toFloat()
 
 private class LibVlcPlaybackRuntime(
     private val factory: MediaPlayerFactory,
@@ -3210,6 +3264,17 @@ private class LibVlcPlaybackRuntime(
 
     override fun setTime(positionMs: Long) {
         mediaPlayer.controls().setTime(positionMs)
+    }
+
+    override fun setReplayGain(db: Double) {
+        val audio = mediaPlayer.audio()
+        val current = audio.equalizer()
+        val preamp = vlcReplayGainPreamp(db)
+        when {
+            preamp == null -> if (current != null) audio.setEqualizer(null)
+            current != null -> current.setPreamp(preamp)
+            else -> audio.setEqualizer(factory.equalizer().newEqualizer().apply { setPreamp(preamp) })
+        }
     }
 
     override fun setVolume(volumePercent: Int) {
@@ -3322,6 +3387,7 @@ private object ImportedCandidateFactory {
             durationMs = metadata.durationMs?.coerceAtLeast(0L) ?: 0L,
             trackNumber = metadata.trackNumber,
             discNumber = metadata.discNumber,
+            replayGain = metadata.replayGain,
             mediaLocator = buildSambaLocator(sourceId, relativePath),
             relativePath = relativePath,
             artworkLocator = metadata.artworkBytes?.takeIf { it.isNotEmpty() }?.let(storeArtwork),
@@ -3392,6 +3458,7 @@ private const val KEY_DESKTOP_LYRICS_POSITION_Y = "desktop_lyrics_position_y"
 private const val KEY_DESKTOP_LYRICS_POSITION_DISPLAY_ID = "desktop_lyrics_position_display_id"
 private const val KEY_SHOW_MENU_BAR_LYRICS_CONTROLS = "show_menu_bar_lyrics_controls"
 private const val KEY_AUTO_PLAY_ON_STARTUP = "auto_play_on_startup"
+private const val KEY_VOLUME_NORMALIZATION = "volume_normalization"
 private const val KEY_AUTO_OPEN_PLAYER_ON_STARTUP = "auto_open_player_on_startup"
 private const val KEY_MACOS_MINIMIZE_WINDOW_ON_CLOSE = "macos_minimize_window_on_close"
 private const val KEY_PLAYER_ARTWORK_STYLE = "player_artwork_style"

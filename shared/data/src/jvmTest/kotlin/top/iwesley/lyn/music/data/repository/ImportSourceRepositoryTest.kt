@@ -1,5 +1,6 @@
 package top.iwesley.lyn.music.data.repository
 
+import top.iwesley.lyn.music.core.model.ReplayGainInfo
 import androidx.room.Room
 import java.nio.file.Files
 import kotlin.io.path.absolutePathString
@@ -1940,6 +1941,7 @@ class ImportSourceRepositoryTest {
                 listOf(
                     ImportedTrackCandidate(
                         title = "Blue",
+                        replayGain = ReplayGainInfo(-4.5, 0.7, 0.0, 0.9),
                         mediaLocator = "lynmusic-navidrome://nav-1/song-1",
                         relativePath = "Artist A/Album A/Blue.flac",
                     ),
@@ -1965,6 +1967,8 @@ class ImportSourceRepositoryTest {
         val tracks = database.trackDao().getBySourceId("nav-1").sortedBy { it.title }
         assertEquals(listOf("Blue", "Green"), tracks.map { it.title })
         assertEquals(10L, tracks.first { it.title == "Blue" }.addedAt)
+        assertEquals(ReplayGainInfo(-4.5, 0.7, 0.0, 0.9), tracks.first().toDomain().replayGain)
+        assertEquals(null, tracks.last().toDomain().replayGain)
         assertTrue(tracks.none { it.title == "Stale" })
         assertEquals(0, database.importTrackStageDao().countBySourceId("nav-1"))
         assertEquals(

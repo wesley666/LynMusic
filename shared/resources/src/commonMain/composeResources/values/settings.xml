@@ -100,6 +100,8 @@
     <string name="data_location_discard_permanently_action">Permanently discard</string>
     <string name="data_location_discard_confirmation_title">Permanently discard old data?</string>
     <string name="display_density_label">Pixel density</string>
+    <string name="volume_normalization_title">Volume normalization</string>
+    <string name="volume_normalization_hint">Use existing loudness information to reduce volume differences between tracks.</string>
     <string name="player_startup_autoplay_title">Play automatically on startup</string>
     <string name="player_artwork_style_title">Player artwork style</string>
     <string name="theme_preset_label">Preset theme</string>

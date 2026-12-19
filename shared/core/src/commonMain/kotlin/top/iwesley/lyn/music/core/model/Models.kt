@@ -92,6 +92,7 @@ data class Track(
     val albumId: String? = null,
     val artistId: String? = null,
     val remoteFavoriteHint: Boolean? = null,
+    val replayGain: ReplayGainInfo? = null,
 )
 
 data class RecentTrack(
@@ -283,6 +284,7 @@ data class ImportedTrackCandidate(
     val samplingRate: Int? = null,
     val bitRate: Int? = null,
     val channelCount: Int? = null,
+    val replayGain: ReplayGainInfo? = null,
 )
 
 data class ImportScanFailure(

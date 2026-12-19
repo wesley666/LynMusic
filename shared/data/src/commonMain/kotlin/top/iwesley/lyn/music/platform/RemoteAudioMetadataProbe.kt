@@ -1,5 +1,8 @@
 package top.iwesley.lyn.music.platform
 
+import top.iwesley.lyn.music.core.model.ReplayGainInfo
+import top.iwesley.lyn.music.core.model.ReplayGainTags
+
 data class RemoteAudioMetadata(
     val title: String? = null,
     val artistName: String? = null,
@@ -9,6 +12,7 @@ data class RemoteAudioMetadata(
     val discNumber: Int? = null,
     val artworkBytes: ByteArray? = null,
     val embeddedLyrics: String? = null,
+    val replayGain: ReplayGainInfo? = null,
 )
 
 object RemoteAudioMetadataProbe {
@@ -56,7 +60,8 @@ fun RemoteAudioMetadata.hasMeaningfulMetadata(relativePath: String): Boolean {
         trackNumber != null ||
         discNumber != null ||
         artworkBytes?.isNotEmpty() == true ||
-        embeddedLyrics?.isNotBlank() == true
+        embeddedLyrics?.isNotBlank() == true ||
+        replayGain != null
 }
 
 private class MutableRemoteAudioMetadata {
@@ -68,9 +73,12 @@ private class MutableRemoteAudioMetadata {
     var discNumber: Int? = null
     var artworkBytes: ByteArray? = null
     var embeddedLyrics: String? = null
+    val gainTags = ReplayGainTags()
+    private var replayGain: ReplayGainInfo? = null
 
     fun mergeFrom(other: RemoteAudioMetadata?) {
         if (other == null) return
+        replayGain = replayGain ?: other.replayGain
         title = title ?: other.title
         artistName = artistName ?: other.artistName
         albumTitle = albumTitle ?: other.albumTitle
@@ -82,6 +90,7 @@ private class MutableRemoteAudioMetadata {
     }
 
     fun build(): RemoteAudioMetadata? {
+        val gain = replayGain ?: gainTags.build()
         if (
             title == null &&
             artistName == null &&
@@ -90,7 +99,8 @@ private class MutableRemoteAudioMetadata {
             trackNumber == null &&
             discNumber == null &&
             artworkBytes == null &&
-            embeddedLyrics == null
+            embeddedLyrics == null &&
+            gain == null
         ) {
             return null
         }
@@ -103,6 +113,7 @@ private class MutableRemoteAudioMetadata {
             discNumber = discNumber,
             artworkBytes = artworkBytes,
             embeddedLyrics = embeddedLyrics,
+            replayGain = gain,
         )
     }
 }
@@ -150,6 +161,15 @@ private fun parseId3v2(bytes: ByteArray): RemoteAudioMetadata? {
         if (payloadEnd > tagEnd) break
         val payload = bytes.copyOfRange(payloadStart, payloadEnd)
         when (frameId) {
+            "TXXX", "TXX" -> {
+                val encoding = payload[0].toInt() and 0xFF
+                val valueStart = skipEncodedString(payload, 1, encoding)
+                if (valueStart < payload.size) {
+                    val key = decodeEncodedText(payload.copyOfRange(1, valueStart), encoding)
+                    val value = decodeEncodedText(payload.copyOfRange(valueStart, payload.size), encoding)
+                    metadata.gainTags.put(normalizeFieldText(key).orEmpty(), normalizeFieldText(value).orEmpty())
+                }
+            }
             "TIT2", "TT2" -> metadata.title = metadata.title ?: parseId3TextFrame(payload)
             "TPE1", "TP1" -> metadata.artistName = metadata.artistName ?: parseId3TextFrame(payload)
             "TALB", "TAL" -> metadata.albumTitle = metadata.albumTitle ?: parseId3TextFrame(payload)
@@ -347,6 +367,7 @@ private fun parseFlacVorbisComment(bytes: ByteArray, start: Int, length: Int): R
             "LYRICS", "UNSYNCEDLYRICS", "UNSYNCED LYRICS", "LYRIC" -> {
                 metadata.embeddedLyrics = preferLyrics(metadata.embeddedLyrics, normalizeLyricsText(value))
             }
+            else -> metadata.gainTags.put(key, value)
         }
     }
     return metadata.build()

@@ -542,6 +542,31 @@ private fun HelpSettingsPane(
 }
 
 @Composable
+private fun GeneralSwitchCard(
+    title: String,
+    hint: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    MainShellElevatedCard(shape = RoundedCornerShape(28.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(18.dp),
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Text(hint, style = MaterialTheme.typography.bodySmall, color = mainShellColors.secondaryText)
+            }
+            Switch(checked = checked, onCheckedChange = onCheckedChange, colors = SwitchDefaults.colors())
+        }
+    }
+}
+
+@Composable
 private fun GeneralSettingsPane(
     state: SettingsState,
     onSettingsIntent: (SettingsIntent) -> Unit,
@@ -618,6 +643,12 @@ private fun GeneralSettingsPane(
                 )
             }
         }
+        GeneralSwitchCard(
+            title = uiString(Res.string.volume_normalization_title),
+            hint = uiString(Res.string.volume_normalization_hint),
+            checked = state.volumeNormalization,
+            onCheckedChange = { onSettingsIntent(SettingsIntent.VolumeNormalizationChanged(it)) },
+        )
         if (showAutoOpenPlayerOnStartupSetting) {
             MainShellElevatedCard(shape = RoundedCornerShape(28.dp)) {
                 Row(
