@@ -7,6 +7,21 @@ import kotlin.test.assertNull
 
 class LyricsTranslationVisibilityTest {
     @Test
+    fun `plain lrc pairs follow the translation switch regardless of language or script`() {
+        val presentation = presentation("""
+            [lang:zh-Hant]
+            [00:01.00]无语
+            [00:01.00]Not talk
+            [00:02.00]甲
+            [00:02.00]乙
+        """.trimIndent())
+        assertEquals("zh-Hant", presentation.originalLanguage)
+        assertEquals(listOf("无语", "甲"), presentation.lines.map { it.text })
+        assertEquals(listOf("Not talk", "乙"), presentation.lines.map { presentation.translationTextFor(it, true) })
+        presentation.lines.forEach { assertNull(presentation.translationTextFor(it, false)) }
+    }
+
+    @Test
     fun `traditional original with timed simplified header translation keeps words but never displays translation`() {
         val raw = """
             <tt xmlns="http://www.w3.org/ns/ttml" xmlns:itunes="http://music.apple.com/lyric-ttml-internal"

@@ -20,6 +20,29 @@ class LyricsCalibrationTest {
     private val payload = "[offset:200]\n[00:01.00]First\n[00:03.00]Second"
     private val source = "provider"
 
+    @Test fun `pairing cached lrc keeps the pre-pairing calibration until the translation changes`() = runTest {
+        withDatabase { database ->
+            val raw = "[offset:200]\n[00:01.00]Hello\n[00:01.00]你好\n[00:03.00]Next"
+            val row = LyricsCacheEntity(track.id, source, raw, 1)
+            // This version was computed with both 1000 ms lines stored as independent lyrics.
+            val legacyVersion = "68195b241b56068e91df92ee306c1e6b28aaa04452476d4ebcb0f1601852e25e"
+            database.writeLyricsCache(row)
+            assertEquals(legacyVersion, row.versionOrNull())
+            assertTrue(database.saveLyricsOffset(track, legacyVersion, 350))
+
+            val repository = repository(database)
+            val loaded = assertNotNull(repository.getLyrics(track))
+            assertEquals(legacyVersion, loaded.version)
+            assertEquals(350L, repository.readOffset(track, loaded.version))
+            assertEquals(listOf("Hello", "Next"), loaded.document.lines.map { it.text })
+
+            val updated = row.copy(rawPayload = raw.replace("你好", "您好"), updatedAt = 2)
+            database.writeLyricsCache(updated)
+            assertNotEquals(legacyVersion, updated.versionOrNull())
+            assertNull(database.lyricsOffsetDao().get(track.id))
+        }
+    }
+
     @Test fun `language-only sidecar updates reload playback without resetting calibration or repeating notifications`() = runTest {
         withDatabase { database ->
             var livePayload = """<tt xmlns:m="urn:metadata" xml:lang="en"><body><p begin="1s">Original<span m:role="x-translation" xml:lang="zh-Hans">Translation</span></p></body></tt>"""

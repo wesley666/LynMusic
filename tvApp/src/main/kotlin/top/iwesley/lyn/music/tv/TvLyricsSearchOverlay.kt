@@ -948,14 +948,14 @@ private fun tvLyricsSearchResultsSubtitle(state: PlayerState): String {
     }
 }
 
-private fun tvDirectLyricsMetadata(candidate: LyricsSearchCandidate): UiText {
+internal fun tvDirectLyricsMetadata(candidate: LyricsSearchCandidate): UiText.Joined {
     return UiText.Joined(buildList {
         add(
             when {
                 parseEnhancedLyricsPresentation(
                     rawPayload = candidate.document.rawPayload,
                     fallbackDocument = candidate.document,
-                ) != null -> uiText(Res.string.lyrics_word_synced_label)
+                )?.lines?.any { it.segments.isNotEmpty() } == true -> uiText(Res.string.lyrics_word_synced_label)
                 candidate.document.isSynced -> uiText(Res.string.lyrics_line_synced_label)
                 else -> uiText(Res.string.lyrics_plain_text_label)
             },

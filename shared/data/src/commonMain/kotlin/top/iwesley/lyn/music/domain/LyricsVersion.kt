@@ -10,11 +10,13 @@ fun lyricsVersion(document: LyricsDocument): String = sha256Hex(buildString {
     }
     field(document.sourceId)
     field(document.offsetMs)
-    document.lines.forEach { line ->
+    // Keep the original two timed lines in the version so existing manual offsets survive pairing.
+    val parsed = parseStructuredLyricsPayload(document.rawPayload, pairPlainLrc = false)
+    (parsed?.lines ?: document.lines).forEach { line ->
         field(line.timestampMs)
         field(line.text)
     }
-    parseStructuredLyricsPayload(document.rawPayload)?.displayLines?.forEach { line ->
+    parsed?.displayLines?.forEach { line ->
         field(line.lineStartTimeMs)
         field(line.lineEndTimeMs)
         field(line.translationText)

@@ -34,6 +34,32 @@ import top.iwesley.lyn.music.resources.ProvideUiResourceLanguage
 import top.iwesley.lyn.music.ui.LynMusicTheme
 
 class SharedPlayerLyricsInteractionTest {
+    @Test fun `plain lrc pairs scroll together and only highlight the first line`() = onUiThread {
+        Fixture(pure = true).use { ui ->
+            val raw = (0..15).joinToString("\n") { index ->
+                val stamp = "[00:${(index * 2).toString().padStart(2, '0')}.00]"
+                "${stamp}Lyrics line $index\n${stamp}Translation $index"
+            }
+            ui.state = ui.state.copy(lyrics = requireNotNull(parseCachedLyrics("local", "[offset:200]\n$raw")))
+            ui.render(40)
+            ui.assertPlaybackLineCentered()
+            assertEquals(Color.Green, ui.layout("Lyrics line 4").layoutInput.style.color)
+            assertEquals(FontWeight.Normal, ui.layout("Translation 4").layoutInput.style.fontWeight)
+            assertTrue(ui.layout("Translation 4").layoutInput.style.color != Color.Green)
+
+            ui.state = ui.state.copy(positionMs = 11_000L, highlightedLineIndex = 5)
+            ui.render(40)
+            ui.assertPlaybackLineCentered()
+            assertEquals(Color.Green, ui.layout("Lyrics line 5").layoutInput.style.color)
+            ui.drag()
+            ui.assertBrowseSeek(offsetMs = 200L)
+            ui.style = ui.style.copy(showTranslation = false)
+            ui.render(40)
+            assertTrue(ui.nodes().none { ui.text(it)?.startsWith("Translation ") == true })
+            ui.assertPlaybackLineCentered()
+        }
+    }
+
     @Test fun `fresh state reports and translation changes preserve the original browsing deadline`() = onUiThread {
         for ((pure, compact) in listOf(false to false, true to false, true to true)) {
             Fixture(pure, compact).use { ui ->
@@ -67,12 +93,7 @@ class SharedPlayerLyricsInteractionTest {
                 ui.state = ui.state.copy(lyrics = document, lyricsUserOffsetMs = userOffset)
                 ui.render(40)
                 ui.drag()
-                ui.assertBrowsingHighlight()
-                val target = ui.lyricNodes().single { ui.layout(it).layoutInput.style.fontWeight == FontWeight.Bold }
-                val index = ui.text(target)!!.substringAfterLast(' ').toLong()
-                val seek = ui.nodes().single { it.config.contains(SemanticsActions.OnClick) }
-                seek.config[SemanticsActions.OnClick].action!!.invoke()
-                assertEquals(index * 2_000L - originalOffset - userOffset, ui.seekPosition)
+                ui.assertBrowseSeek(originalOffset + userOffset)
                 assertSame(document, ui.state.lyrics)
                 assertEquals(userOffset, ui.state.lyricsUserOffsetMs)
                 ui.render(40)
@@ -138,6 +159,14 @@ class SharedPlayerLyricsInteractionTest {
         fun assertBrowsingHighlight() {
             val highlighted = lyricNodes().single { layout(it).layoutInput.style.fontWeight == FontWeight.Bold }
             assertEquals(Color.Green, layout(highlighted).layoutInput.style.color)
+        }
+        fun assertBrowseSeek(offsetMs: Long) {
+            assertBrowsingHighlight()
+            val target = lyricNodes().single { layout(it).layoutInput.style.fontWeight == FontWeight.Bold }
+            val index = text(target)!!.substringAfterLast(' ').toLong()
+            val seek = nodes().single { it.config.contains(SemanticsActions.OnClick) }
+            seek.config[SemanticsActions.OnClick].action!!.invoke()
+            assertEquals(index * 2_000L - offsetMs, seekPosition)
         }
         fun layout(label: String) = layout(nodes().single { text(it) == label })
         fun layout(node: SemanticsNode): TextLayoutResult {

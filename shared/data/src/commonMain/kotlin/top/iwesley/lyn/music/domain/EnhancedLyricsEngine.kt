@@ -8,6 +8,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import top.iwesley.lyn.music.core.model.LyricsDocument
 import top.iwesley.lyn.music.core.model.LyricsLine
+import top.iwesley.lyn.music.core.model.isLyricsStructureTagLine
 
 data class EnhancedLyricsSegment(
     val text: String,
@@ -21,6 +22,7 @@ data class EnhancedLyricsDisplayLine(
     val lineEndTimeMs: Long? = null,
     val segments: List<EnhancedLyricsSegment> = emptyList(),
     val translationText: String? = null,
+    val isPlainLrcPair: Boolean = false,
 )
 
 data class EnhancedLyricsPresentation(
@@ -28,10 +30,10 @@ data class EnhancedLyricsPresentation(
     val offsetMs: Long = 0L,
     val originalLanguage: String? = null,
 ) {
-    /** Only the original document's language controls translation visibility, never a line or translation tag. */
     fun translationTextFor(line: EnhancedLyricsDisplayLine?, showTranslation: Boolean): String? {
-        if (!showTranslation || isChineseLyricsLanguage(originalLanguage)) return null
-        return line?.translationText?.trim()?.takeIf { it.isNotEmpty() }
+        if (!showTranslation || line == null) return null
+        if (!line.isPlainLrcPair && isChineseLyricsLanguage(originalLanguage)) return null
+        return line.translationText?.trim()?.takeIf { it.isNotEmpty() }
     }
 }
 
@@ -68,7 +70,10 @@ fun parseEnhancedLyricsPresentation(
     )
 }
 
-internal fun parseStructuredLyricsPayload(rawPayload: String): ParsedStructuredLyricsPayload? {
+internal fun parseStructuredLyricsPayload(
+    rawPayload: String,
+    pairPlainLrc: Boolean = true,
+): ParsedStructuredLyricsPayload? {
     if (rawPayload.isBlank()) return null
     if (isTtmlLyricsPayload(rawPayload)) return parseTtmlLyricsPayload(rawPayload)
     parseNavidromeStructuredLyricsPayload(rawPayload)?.let { return it }
@@ -137,6 +142,11 @@ internal fun parseStructuredLyricsPayload(rawPayload: String): ParsedStructuredL
 
             if (lineTimestamps.isNotEmpty()) {
                 val lyricText = content.trim().ifBlank { "..." }
+                val source = if (lineTimestamps.size == 1) {
+                    ParsedDisplayLineSource.SingleTimestamp
+                } else {
+                    ParsedDisplayLineSource.MultipleTimestamps
+                }
                 lineTimestamps.forEach { timestampMs ->
                     documentLines += LyricsLine(
                         timestampMs = timestampMs,
@@ -145,7 +155,7 @@ internal fun parseStructuredLyricsPayload(rawPayload: String): ParsedStructuredL
                     displayLineDrafts += ParsedDisplayLineDraft(
                         text = lyricText,
                         lineStartTimeMs = timestampMs,
-                        source = ParsedDisplayLineSource.LineTimestamp,
+                        source = source,
                     )
                 }
                 return@forEach
@@ -173,11 +183,10 @@ internal fun parseStructuredLyricsPayload(rawPayload: String): ParsedStructuredL
             }.thenBy { it.index },
         )
         .map { it.value }
-    val orderedDocumentLines = orderedEntries.map { it.first }
-    val orderedDisplayLineDrafts = orderedEntries.map { it.second }
-    val displayLines = finalizeDisplayLines(orderedDisplayLineDrafts)
+    val entries = if (pairPlainLrc) pairPlainLrcLines(orderedEntries) else orderedEntries
+    val displayLines = finalizeDisplayLines(entries.map { it.second })
     return ParsedStructuredLyricsPayload(
-        lines = orderedDocumentLines,
+        lines = entries.map { it.first },
         offsetMs = offsetMs,
         displayLines = displayLines,
         hasEnhancedSegments = displayLines.any { it.segments.isNotEmpty() },
@@ -203,8 +212,31 @@ private data class ParsedSegmentDraft(
 private enum class ParsedDisplayLineSource {
     Eslrc,
     EnhancedInline,
-    LineTimestamp,
+    SingleTimestamp,
+    MultipleTimestamps,
     Plain,
+}
+
+private fun ParsedDisplayLineDraft.canPairAsPlainLrc(): Boolean =
+    source == ParsedDisplayLineSource.SingleTimestamp && text != "..." && !isLyricsStructureTagLine(text)
+
+private fun pairPlainLrcLines(
+    entries: List<Pair<LyricsLine, ParsedDisplayLineDraft>>,
+): List<Pair<LyricsLine, ParsedDisplayLineDraft>> = buildList {
+    // Equal timestamps are already in file order. Never split a group of three or more into pairs.
+    var start = 0
+    while (start < entries.size) {
+        val (line, primary) = entries[start]
+        var end = start + 1
+        while (end < entries.size && entries[end].first.timestampMs == line.timestampMs) end++
+        val secondary = if (end - start == 2) entries[start + 1].second else null
+        if (secondary != null && primary.canPairAsPlainLrc() && secondary.canPairAsPlainLrc()) {
+            add(line to primary.copy(translationText = secondary.text))
+        } else {
+            for (index in start until end) add(entries[index])
+        }
+        start = end
+    }
 }
 
 private fun mergeAdjacentTranslatedEslrcLines(
@@ -284,6 +316,7 @@ private fun finalizeDisplayLines(drafts: List<ParsedDisplayLineDraft>): List<Enh
             lineStartTimeMs = draft.lineStartTimeMs,
             lineEndTimeMs = resolvedLineEndTimeMs,
             translationText = draft.translationText,
+            isPlainLrcPair = draft.source == ParsedDisplayLineSource.SingleTimestamp && draft.translationText != null,
             segments = draft.segments.mapIndexed { segmentIndex, segment ->
                 val nextSegmentStartTimeMs = draft.segments
                     .getOrNull(segmentIndex + 1)

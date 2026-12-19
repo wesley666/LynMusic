@@ -7,6 +7,53 @@ import kotlin.test.assertNull
 
 class EnhancedLyricsEngineTest {
     @Test
+    fun `plain lrc pairs exactly two lines by millisecond in original file order`() {
+        val raw = """
+            [offset:+200]
+            [00:22.40]Sweet little words made for silence
+            [00:26.40]Not talk
+            [00:22.400]寂静中甜蜜
+            [00:26.40]无语
+            [00:27.40]Next
+        """.trimIndent()
+        val document = assertNotNull(parseCachedLyrics("local", raw))
+        val presentation = assertNotNull(parseEnhancedLyricsPresentation(raw, document))
+
+        assertEquals(raw, document.rawPayload)
+        assertEquals(200L, presentation.offsetMs)
+        assertEquals(listOf("Sweet little words made for silence", "Not talk", "Next"), document.lines.map { it.text })
+        assertEquals(listOf(22_400L, 26_400L, 27_400L), document.lines.map { it.timestampMs })
+        assertEquals(document.lines.map { it.text }, presentation.lines.map { it.text })
+        assertEquals(listOf("寂静中甜蜜", "无语", null), presentation.lines.map { it.translationText })
+        assertEquals(listOf(26_400L, 27_400L, null), presentation.lines.map { it.lineEndTimeMs })
+        assertEquals(emptyList(), presentation.lines.first().segments)
+    }
+
+    @Test
+    fun `plain lrc keeps ambiguous groups placeholders tags and repeated timestamps separate`() {
+        val raw = """
+            [00:01.00]One
+            [00:01.00]Two
+            [00:02.000]Near
+            [00:02.001]Later
+            [00:01.00]Three
+            [00:03.00]
+            [00:03.00]After blank
+            [00:04.00]Verse line
+            [00:04.00][Verse]
+            [00:05.00][00:06.00]Repeated
+            [00:05.00]Other
+        """.trimIndent()
+        val document = assertNotNull(parseCachedLyrics("local", raw))
+        assertEquals(
+            listOf("One", "Two", "Three", "Near", "Later", "...", "After blank", "Verse line", "[Verse]",
+                "Repeated", "Other", "Repeated"),
+            document.lines.map { it.text },
+        )
+        assertNull(parseEnhancedLyricsPresentation(raw, document))
+    }
+
+    @Test
     fun `enhanced lrc with line and inline timestamps parses plain lyric lines and segments`() {
         val rawLyrics = """
             [offset:+500]

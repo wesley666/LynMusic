@@ -9,6 +9,7 @@ import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -32,6 +33,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlin.math.abs
 import top.iwesley.lyn.music.core.model.LyricsDocument
+import top.iwesley.lyn.music.domain.parseEnhancedLyricsPresentation
 
 private const val TV_LYRICS_SCROLL_ANIMATION_DURATION_MS = 420
 private const val TV_LYRICS_SMOOTH_SCROLL_MAX_INDEX_DISTANCE = 2
@@ -47,15 +49,7 @@ internal fun TvCenteredLyricsList(
     emptyMessage: String = uiString(Res.string.desktop_lyrics_unavailable),
     messageContent: @Composable (String, Modifier) -> Unit,
 ) {
-    val visibleLines = remember(lyrics) {
-        lyrics?.lines
-            ?.mapIndexedNotNull { index, line ->
-                line.text.trim().takeIf { it.isNotBlank() }?.let { text ->
-                    TvCenteredLyricsLine(rawIndex = index, text = text)
-                }
-            }
-            .orEmpty()
-    }
+    val visibleLines = remember(lyrics) { lyrics?.let(::buildTvCenteredLyricsLines).orEmpty() }
     val highlightedVisibleIndex = remember(visibleLines, highlightedLineIndex) {
         resolveTvCenteredLyricsHighlightedIndex(
             visibleLines = visibleLines,
@@ -103,15 +97,27 @@ internal fun TvCenteredLyricsList(
             ) {
                 itemsIndexed(visibleLines, key = { _, line -> line.rawIndex }) { index, line ->
                     val highlighted = index == highlightedVisibleIndex
-                    Text(
-                        text = line.text,
-                        color = if (highlighted) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.74f),
-                        fontWeight = if (highlighted) FontWeight.ExtraBold else FontWeight.Medium,
-                        style = if (highlighted) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.titleLarge,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
+                    Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            text = line.text,
+                            color = if (highlighted) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.74f),
+                            fontWeight = if (highlighted) FontWeight.ExtraBold else FontWeight.Medium,
+                            style = if (highlighted) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.titleLarge,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        line.translationText?.let { translation ->
+                            Text(
+                                text = translation,
+                                color = Color.White.copy(alpha = if (highlighted) 0.8f else 0.6f),
+                                style = MaterialTheme.typography.titleMedium,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -186,7 +192,21 @@ private fun resolveTvCenteredLyricsHighlightedIndex(
     return visibleLines.indexOfLast { it.rawIndex < highlightedRawIndex }
 }
 
-private data class TvCenteredLyricsLine(
+internal fun buildTvCenteredLyricsLines(lyrics: LyricsDocument): List<TvCenteredLyricsLine> {
+    val presentation = parseEnhancedLyricsPresentation(lyrics.rawPayload, lyrics)
+    return lyrics.lines.mapIndexedNotNull { index, line ->
+        val text = line.text.trim().takeIf { it.isNotBlank() } ?: return@mapIndexedNotNull null
+        val enhancedLine = presentation?.lines?.get(index)
+        TvCenteredLyricsLine(
+            rawIndex = index,
+            text = text,
+            translationText = enhancedLine?.takeIf { it.isPlainLrcPair }?.translationText,
+        )
+    }
+}
+
+internal data class TvCenteredLyricsLine(
     val rawIndex: Int,
     val text: String,
+    val translationText: String?,
 )
