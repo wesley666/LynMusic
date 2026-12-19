@@ -374,7 +374,7 @@ fun SharedPlayerLyricsPane(
 // Preserve LazyColumn's horizontal drawing space for scaled lyrics.
 private val lyricsLayerOutsets = LayerOutsets(vertical = 0.dp, horizontal = 30.dp)
 
-private fun Modifier.fadeLyricsEdges(): Modifier =
+fun Modifier.fadeLyricsEdges(): Modifier =
     graphicsLayer {
         compositingStrategy = CompositingStrategy.Offscreen
         outsets = lyricsLayerOutsets

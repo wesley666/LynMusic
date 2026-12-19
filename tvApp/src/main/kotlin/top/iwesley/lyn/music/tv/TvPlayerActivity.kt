@@ -47,6 +47,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -103,6 +104,7 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
@@ -111,23 +113,19 @@ import androidx.tv.material3.OutlinedButton as TvOutlinedButton
 import coil3.compose.LocalPlatformContext
 import coil3.compose.rememberAsyncImagePainter
 import coil3.request.ImageRequest
-import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.withContext
 import top.iwesley.lyn.music.LynMusicAppComponent
 import top.iwesley.lyn.music.core.model.AppDisplayScalePreset
 import top.iwesley.lyn.music.core.model.ArtworkCacheStore
-import top.iwesley.lyn.music.core.model.LyricsDocument
-import top.iwesley.lyn.music.core.model.NavidromeAudioQuality
-import top.iwesley.lyn.music.core.model.PlaybackAudioFormat
 import top.iwesley.lyn.music.core.model.PlaybackMode
 import top.iwesley.lyn.music.core.model.PlaybackSnapshot
 import top.iwesley.lyn.music.core.model.Track
 import top.iwesley.lyn.music.core.model.normalizedArtworkCacheLocator
-import top.iwesley.lyn.music.core.model.parseSubsonicCompatibleSongLocator
 import top.iwesley.lyn.music.core.model.resolveArtworkCacheTarget
 import top.iwesley.lyn.music.core.model.trackArtworkCacheKey
+import top.iwesley.lyn.music.fadeLyricsEdges
 import top.iwesley.lyn.music.feature.favorites.FavoritesIntent
 import top.iwesley.lyn.music.feature.player.PlayerIntent
 import top.iwesley.lyn.music.feature.player.PlayerState
@@ -285,13 +283,6 @@ private fun TvPlayerScreen(
         artworkCacheKey = trackArtworkCacheKey(track),
         artworkCacheStore = artworkCacheStore,
     )
-    val lyricsTitle = run {
-        val artistName = snapshot.currentDisplayArtistName
-            ?.takeIf { it.isNotBlank() }
-            ?: uiString(Res.string.common_unknown_artist)
-        val title = snapshot.currentDisplayTitle.ifBlank { track.title }
-        "$artistName $title"
-    }
     val playPauseFocusRequester = remember { FocusRequester() }
     val lyricsSearchButtonFocusRequester = remember { FocusRequester() }
     val playbackModeFocusRequester = remember { FocusRequester() }
@@ -346,7 +337,6 @@ private fun TvPlayerScreen(
                         .fillMaxHeight(),
                 )
                 TvPlayerLyricsPane(
-                    title = lyricsTitle,
                     state = state,
                     modifier = Modifier
                         .weight(0.52f)
@@ -395,11 +385,8 @@ private fun TvPlayerInfoPane(
     artworkMemoryCacheKey: String?,
     modifier: Modifier = Modifier,
 ) {
-    val audioQuality = formatTvCurrentPlaybackAudioQuality(
-        track = track,
-        audioFormat = snapshot.currentPlaybackAudioFormat,
-        navidromeQuality = snapshot.currentNavidromeAudioQuality,
-    ) ?: formatTvTrackAudioQuality(track)
+    val artist = snapshot.currentDisplayArtistName ?: uiString(Res.string.common_unknown_artist)
+    val album = snapshot.currentDisplayAlbumTitle ?: uiString(Res.string.common_unknown_album)
     Column(
         modifier = modifier,
         verticalArrangement = Arrangement.Center,
@@ -409,8 +396,9 @@ private fun TvPlayerInfoPane(
             artworkModel = artworkModel,
             artworkMemoryCacheKey = artworkMemoryCacheKey,
             modifier = Modifier
+                .weight(1f, fill = false)
                 .fillMaxWidth(0.76f)
-                .aspectRatio(1f),
+                .wrapContentWidth(),
         )
         Column(
             modifier = Modifier
@@ -428,28 +416,12 @@ private fun TvPlayerInfoPane(
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
-                text = snapshot.currentDisplayArtistName ?: uiString(Res.string.common_unknown_artist),
+                text = "$artist · $album",
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 style = MaterialTheme.typography.titleLarge,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            Text(
-                text = snapshot.currentDisplayAlbumTitle ?: uiString(Res.string.common_unknown_album),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                style = MaterialTheme.typography.titleMedium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            audioQuality?.let { quality ->
-                Text(
-                    text = quality,
-                    color = MaterialTheme.colorScheme.primary,
-                    style = MaterialTheme.typography.titleSmall,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
         }
     }
 }
@@ -461,7 +433,7 @@ private fun TvPlayerArtwork(
     modifier: Modifier = Modifier,
 ) {
     Box(
-        modifier = modifier.clip(TvPlayerArtworkShape),
+        modifier = modifier.clip(TvPlayerArtworkShape).aspectRatio(1f),
     ) {
         TvPlayerArtworkImage(
             model = artworkModel,
@@ -473,46 +445,16 @@ private fun TvPlayerArtwork(
 
 @Composable
 private fun TvPlayerLyricsPane(
-    title: String,
     state: PlayerState,
     modifier: Modifier = Modifier,
 ) {
-    Column(
-        modifier = modifier.padding(horizontal = 18.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(18.dp),
-    ) {
-        Text(
-            text = title,
-            color = Color.White.copy(alpha = 0.94f),
-            fontWeight = FontWeight.Bold,
-            style = MaterialTheme.typography.headlineSmall,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-        TvLyricsContent(
-            lyrics = state.lyrics,
-            highlightedLineIndex = state.highlightedLineIndex,
-            isLyricsLoading = state.isLyricsLoading,
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f),
-        )
-    }
-}
-
-@Composable
-private fun TvLyricsContent(
-    lyrics: LyricsDocument?,
-    highlightedLineIndex: Int,
-    isLyricsLoading: Boolean,
-    modifier: Modifier = Modifier,
-) {
     TvCenteredLyricsList(
-        lyrics = lyrics,
-        highlightedLineIndex = highlightedLineIndex,
-        isLoading = isLyricsLoading,
-        modifier = modifier,
-        listModifier = Modifier.focusGroup(),
+        lyrics = state.lyrics,
+        highlightedLineIndex = state.highlightedLineIndex,
+        isLoading = state.isLyricsLoading,
+        modifier = modifier.padding(horizontal = 18.dp, vertical = 10.dp),
+        listModifier = Modifier.focusGroup().fadeLyricsEdges(),
+        textAlign = TextAlign.Center,
         messageContent = { message, contentModifier ->
             TvPlayerMessagePanel(message = message, modifier = contentModifier)
         },
@@ -1257,46 +1199,6 @@ private fun tvPlaybackModeLabel(mode: PlaybackMode): String {
 private fun tvPlaybackProgress(positionMs: Long, durationMs: Long): Float {
     if (durationMs <= 0L) return 0f
     return (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
-}
-
-@Composable
-private fun formatTvCurrentPlaybackAudioQuality(
-    track: Track,
-    audioFormat: PlaybackAudioFormat?,
-    navidromeQuality: NavidromeAudioQuality?,
-): String? {
-    val navidromeFallbackBitRate = navidromeQuality
-        ?.takeIf { parseSubsonicCompatibleSongLocator(track.mediaLocator) != null }
-        ?.let { formatTvNavidromeBitRateFallback(it) }
-    return listOfNotNull(
-        audioFormat?.samplingRateHz?.takeIf { it > 0 }?.let(::formatTvSamplingRate),
-        audioFormat?.bitRateBps?.takeIf { it > 0 }?.let(::formatTvPlaybackBitRate) ?: navidromeFallbackBitRate,
-        audioFormat?.channelCount?.takeIf { it > 0 }?.let { "${it}ch" },
-    ).takeIf { it.isNotEmpty() }?.joinToString(" · ")
-}
-
-private fun formatTvTrackAudioQuality(track: Track): String? {
-    return listOfNotNull(
-        track.bitDepth?.takeIf { it > 0 }?.let { "${it}bit" },
-        track.samplingRate?.takeIf { it > 0 }?.let(::formatTvSamplingRate),
-        track.bitRate?.takeIf { it > 0 }?.let { "${it}kbps" },
-        track.channelCount?.takeIf { it > 0 }?.let { "${it}ch" },
-    ).takeIf { it.isNotEmpty() }?.joinToString(" · ")
-}
-
-@Composable
-private fun formatTvNavidromeBitRateFallback(quality: NavidromeAudioQuality): String {
-    return quality.maxBitRateKbps?.let { "${it}kbps" } ?: uiString(Res.string.common_original)
-}
-
-private fun formatTvSamplingRate(samplingRateHz: Int): String {
-    if (samplingRateHz % 1_000 == 0) return "${samplingRateHz / 1_000}kHz"
-    val rounded = (samplingRateHz / 100.0).roundToInt() / 10.0
-    return "${rounded}kHz"
-}
-
-private fun formatTvPlaybackBitRate(bitRateBps: Int): String {
-    return "${(bitRateBps / 1_000.0).roundToInt()}kbps"
 }
 
 private fun formatTvPlayerDuration(durationMs: Long): String {

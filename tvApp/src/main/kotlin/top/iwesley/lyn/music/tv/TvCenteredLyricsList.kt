@@ -29,6 +29,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlin.math.abs
@@ -45,6 +46,7 @@ internal fun TvCenteredLyricsList(
     isLoading: Boolean,
     modifier: Modifier = Modifier,
     listModifier: Modifier = Modifier,
+    textAlign: TextAlign? = null,
     loadingMessage: String = uiString(Res.string.desktop_lyrics_loading),
     emptyMessage: String = uiString(Res.string.desktop_lyrics_unavailable),
     messageContent: @Composable (String, Modifier) -> Unit,
@@ -100,6 +102,7 @@ internal fun TvCenteredLyricsList(
                     Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(
                             text = line.text,
+                            textAlign = textAlign,
                             color = if (highlighted) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.74f),
                             fontWeight = if (highlighted) FontWeight.ExtraBold else FontWeight.Medium,
                             style = if (highlighted) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.titleLarge,
@@ -110,6 +113,7 @@ internal fun TvCenteredLyricsList(
                         line.translationText?.let { translation ->
                             Text(
                                 text = translation,
+                                textAlign = textAlign,
                                 color = Color.White.copy(alpha = if (highlighted) 0.8f else 0.6f),
                                 style = MaterialTheme.typography.titleMedium,
                                 maxLines = 2,
