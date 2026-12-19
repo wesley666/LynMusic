@@ -164,7 +164,7 @@ fun LynArtworkImage(
     retainPreviousWhileLoading: Boolean = false,
 ) {
     val cacheKey = remember(artworkBytes, maxDecodeSizePx) {
-        artworkBytes?.let { bytes -> "lyn-artwork-bytes:${bytes.stableContentHash()}:$maxDecodeSizePx" }
+        artworkBytes?.let { bytes -> "${bytes.artworkBytesCacheKeyPrefix()}:$maxDecodeSizePx" }
     }
     LynArtworkAsyncImage(
         data = artworkBytes,
@@ -514,10 +514,10 @@ internal fun buildLynArtworkCacheKey(
 
 internal expect fun coilArtworkData(target: String): String
 
-private fun ByteArray.stableContentHash(): String {
+internal fun ByteArray.artworkBytesCacheKeyPrefix(): String {
     var hash = 14695981039346656037uL
     forEach { byte ->
         hash = (hash xor byte.toUByte().toULong()) * 1099511628211uL
     }
-    return hash.toString(16).padStart(16, '0')
+    return "lyn-artwork-bytes:" + hash.toString(16).padStart(16, '0')
 }

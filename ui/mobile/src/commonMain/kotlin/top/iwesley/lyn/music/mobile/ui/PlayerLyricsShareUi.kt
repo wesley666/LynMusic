@@ -10,6 +10,7 @@ import top.iwesley.lyn.music.core.model.uiText
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -77,6 +78,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
@@ -620,12 +622,23 @@ fun LyricsShareOverlay(
     val shareCardModel = state.shareCardModel
     val artworkCacheKey = shareCardModel?.artworkCacheKey
         ?: state.snapshot.currentTrack?.let(::trackArtworkCacheKey)
+    var isFullscreenPreviewVisible by remember { mutableStateOf(false) }
+    val fullscreenPreviewEnabled = shouldEnableLyricsShareFullscreen(
+        hasPreviewContent = state.shareCardModel != null && state.sharePreviewOverflow == null,
+    )
+    val showFullscreen = isFullscreenPreviewVisible && fullscreenPreviewEnabled
+    val fullscreenPainter = if (showFullscreen && previewBytes != null) {
+        key(state.lyricsShareSession) {
+            rememberLyricsShareFullscreenPainter(previewBytes, lyricsSharePreviewDecodeSize(fullscreen = true))
+        }
+    } else null
     val preparedShareBackground = rememberPreparedPlaybackBackground(
         locator = shareCardModel?.artworkLocator,
         artworkCacheKey = artworkCacheKey,
         enabled = state.selectedLyricsShareTemplate == LyricsShareTemplate.ARTWORK_TINT &&
             shareCardModel != null &&
-            previewBytes == null && state.sharePreviewOverflow == null,
+            (previewBytes == null || (showFullscreen && fullscreenPainter == null)) &&
+            state.sharePreviewOverflow == null,
     )
     val visibleShareLyricsLines = remember(lyrics) {
         buildVisiblePlayerLyricsLines(lyrics)
@@ -645,11 +658,7 @@ fun LyricsShareOverlay(
         isCopying = state.isShareCopying,
     )
     val imageActionsEnabled = copyMenuEnabled && state.sharePreviewOverflow == null
-    var isFullscreenPreviewVisible by remember { mutableStateOf(false) }
     var isCopyMenuExpanded by rememberSaveable { mutableStateOf(false) }
-    val fullscreenPreviewEnabled = shouldEnableLyricsShareFullscreen(
-        hasPreviewContent = state.shareCardModel != null && state.sharePreviewOverflow == null,
-    )
     LaunchedEffect(copyMenuEnabled) {
         if (!copyMenuEnabled) {
             isCopyMenuExpanded = false
@@ -976,10 +985,10 @@ fun LyricsShareOverlay(
                 }
             }
         }
-        if (isFullscreenPreviewVisible && fullscreenPreviewEnabled) {
+        if (showFullscreen) {
             LyricsShareFullscreenPreviewOverlay(
                 state = state,
-                previewBytes = previewBytes,
+                painter = fullscreenPainter,
                 artworkCacheKey = artworkCacheKey,
                 preparedShareBackground = preparedShareBackground,
                 onDismiss = { isFullscreenPreviewVisible = false },
@@ -1877,7 +1886,7 @@ private fun LyricsSharePreviewContent(
 @Composable
 private fun LyricsShareFullscreenPreviewOverlay(
     state: PlayerState,
-    previewBytes: ByteArray?,
+    painter: Painter?,
     artworkCacheKey: String?,
     preparedShareBackground: PreparedPlaybackBackgroundState,
     onDismiss: () -> Unit,
@@ -1904,16 +1913,15 @@ private fun LyricsShareFullscreenPreviewOverlay(
                     onClick = onDismiss,
                 ),
         ) {
-            if (previewBytes != null) {
-                LyricsSharePreviewContent(
-                    state = state,
-                    previewBytes = previewBytes,
-                    artworkCacheKey = artworkCacheKey,
-                    preparedShareBackground = preparedShareBackground,
+            if (painter != null) {
+                Image(
+                    painter = painter,
+                    contentDescription = uiString(Res.string.lyrics_share_preview_description),
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(top = 28.dp, bottom = 12.dp),
-                    fullscreen = true,
+                        .padding(top = 28.dp, bottom = 12.dp)
+                        .clip(RoundedCornerShape(22.dp)),
+                    contentScale = ContentScale.Fit,
                 )
             } else {
                 Column(
