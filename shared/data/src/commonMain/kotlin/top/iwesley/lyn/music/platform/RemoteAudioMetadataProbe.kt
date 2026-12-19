@@ -17,7 +17,7 @@ data class RemoteAudioMetadata(
 
 object RemoteAudioMetadataProbe {
     const val HEAD_PROBE_BYTES = 262_144L
-    const val MAX_HEAD_PROBE_BYTES = 1_048_576L
+    const val MAX_HEAD_PROBE_BYTES = 4_194_304L
     const val TAIL_PROBE_BYTES = 786_432L
     const val MAX_TOTAL_PROBE_BYTES = MAX_HEAD_PROBE_BYTES + TAIL_PROBE_BYTES
 
