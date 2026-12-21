@@ -8,8 +8,74 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class NavidromeEnhancedLyricsTest {
+    @Test
+    fun `main track is selected before pairing and highlights the original at 33 seconds`() {
+        val payload = """
+            {"subsonic-response":{"lyricsList":{"structuredLyrics":[
+                {"kind":"main","lang":"xxx","synced":true,"line":[
+                    {"start":32260,"value":"First"},{"start":32260,"value":"第一句"},
+                    {"start":34160,"value":"Next"},{"start":34160,"value":"下一句"}
+                ]},
+                {"kind":"main","synced":true,"line":[
+                    {"start":1000,"value":"A"},{"start":2000,"value":"B"},{"start":3000,"value":"C"}
+                ]}
+            ]}}}
+        """.trimIndent()
+        val document = assertNotNull(parseCachedLyrics(NAVIDROME_LYRICS_SOURCE_ID, payload))
+        val presentation = assertNotNull(parseEnhancedLyricsPresentation(payload, document))
+
+        assertEquals(listOf("First", "Next"), document.lines.map { it.text })
+        assertEquals(listOf("第一句", "下一句"), presentation.lines.map { it.translationText })
+        assertEquals("First", document.lines.last { requireNotNull(it.timestampMs) <= 33_000L }.text)
+    }
+
+    @Test
+    fun `plain structured lines pair by timestamp in server order and keep the original timing version`() {
+        val payload = structuredLyrics(
+            32_260L to "First",
+            34_160L to "第二句",
+            32_260L to "第一句",
+            34_160L to "Second",
+            40_150L to "Next",
+        )
+        val document = assertNotNull(parseCachedLyrics(NAVIDROME_LYRICS_SOURCE_ID, payload))
+        val presentation = assertNotNull(parseEnhancedLyricsPresentation(payload, document))
+
+        assertEquals(listOf("First", "第二句", "Next"), document.lines.map { it.text })
+        assertEquals(listOf(32_260L, 34_160L, 40_150L), document.lines.map { it.timestampMs })
+        assertEquals(listOf("第一句", "Second", null), presentation.lines.map { it.translationText })
+        assertEquals(listOf(34_160L, 40_150L, null), presentation.lines.map { it.lineEndTimeMs })
+        val first = presentation.lines.first()
+        assertTrue(first.isPlainLrcPair)
+        assertEquals("第一句", presentation.translationTextFor(first, true))
+        assertNull(presentation.translationTextFor(first, false))
+        val original = assertNotNull(parseStructuredLyricsPayload(payload, pairPlainLrc = false))
+        assertEquals(listOf("First", "第二句", "第一句", "Second", "Next"), original.lines.map { it.text })
+    }
+
+    @Test
+    fun `plain structured pairing skips ambiguous groups missing times and cue lines`() {
+        val payload = structuredLyrics(
+            1_000L to "One", 1_000L to "Two", 1_000L to "Three",
+            2_000L to "[Verse]", 2_000L to "Verse line",
+            13_100L to "Original", 13_100L to "Other",
+            null to "Untimed", null to "Also untimed",
+            cueLines = cueLines(index = 5),
+        )
+        val document = assertNotNull(parseCachedLyrics(NAVIDROME_LYRICS_SOURCE_ID, payload))
+        val presentation = assertNotNull(parseEnhancedLyricsPresentation(payload, document))
+
+        assertEquals(
+            listOf("One", "Two", "Three", "[Verse]", "Verse line", "正确", "Other", "Untimed", "Also untimed"),
+            document.lines.map { it.text },
+        )
+        assertTrue(presentation.lines.all { it.translationText == null })
+        assertEquals(listOf("正", "确"), presentation.lines[5].segments.map { it.text })
+    }
+
     @Test
     fun `full and split eslrc values preserve millisecond timing and offset`() {
         listOf(

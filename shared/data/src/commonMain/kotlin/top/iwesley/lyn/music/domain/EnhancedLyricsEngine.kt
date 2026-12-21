@@ -76,7 +76,7 @@ internal fun parseStructuredLyricsPayload(
 ): ParsedStructuredLyricsPayload? {
     if (rawPayload.isBlank()) return null
     if (isTtmlLyricsPayload(rawPayload)) return parseTtmlLyricsPayload(rawPayload)
-    parseNavidromeStructuredLyricsPayload(rawPayload)?.let { return it }
+    parseNavidromeStructuredLyricsPayload(rawPayload, pairPlainLrc)?.let { return it }
     val hasStructuredSyntax = rawPayload.lineSequence()
         .map { it.trim() }
         .any { line ->
@@ -218,7 +218,8 @@ private enum class ParsedDisplayLineSource {
 }
 
 private fun ParsedDisplayLineDraft.canPairAsPlainLrc(): Boolean =
-    source == ParsedDisplayLineSource.SingleTimestamp && text != "..." && !isLyricsStructureTagLine(text)
+    source == ParsedDisplayLineSource.SingleTimestamp && segments.isEmpty() &&
+        text != "..." && !isLyricsStructureTagLine(text)
 
 private fun pairPlainLrcLines(
     entries: List<Pair<LyricsLine, ParsedDisplayLineDraft>>,
@@ -406,14 +407,20 @@ private fun parseEslrcDisplayLineDraft(
     )
 }
 
-internal fun parseNavidromeStructuredLyricsPayload(rawPayload: String): ParsedStructuredLyricsPayload? {
+internal fun parseNavidromeStructuredLyricsPayload(
+    rawPayload: String,
+    pairPlainLrc: Boolean = true,
+): ParsedStructuredLyricsPayload? {
     if (rawPayload.isBlank()) return null
     val root = runCatching { structuredLyricsJson.parseToJsonElement(rawPayload) }.getOrNull() as? JsonObject
         ?: return null
-    return parseNavidromeStructuredLyricsPayload(root)
+    return parseNavidromeStructuredLyricsPayload(root, pairPlainLrc)
 }
 
-internal fun parseNavidromeStructuredLyricsPayload(rootPayload: JsonObject): ParsedStructuredLyricsPayload? {
+internal fun parseNavidromeStructuredLyricsPayload(
+    rootPayload: JsonObject,
+    pairPlainLrc: Boolean = true,
+): ParsedStructuredLyricsPayload? {
     val payload = rootPayload["subsonic-response"].asJsonObjectOrNull() ?: rootPayload
     val lyricsList = payload["lyricsList"].asJsonObjectOrNull() ?: return null
     val entries = lyricsList["structuredLyrics"].asJsonObjectList()
@@ -424,14 +431,21 @@ internal fun parseNavidromeStructuredLyricsPayload(rootPayload: JsonObject): Par
         .sortedWith(
             compareByDescending<ParsedNavidromeStructuredLyricsEntry> { it.hasEnhancedSegments }
                 .thenByDescending { it.synced }
-                .thenByDescending { it.lines.size },
+                .thenByDescending { it.entries.size },
         )
         .firstOrNull()
         ?: return null
+    // Pair after track selection so translations don't change which main track wins.
+    val lines = if (pairPlainLrc && chosen.entries.any { it.second.canPairAsPlainLrc() }) {
+        pairPlainLrcLines(chosen.entries.sortedBy { it.first.timestampMs ?: Long.MAX_VALUE })
+            .takeIf { it.size < chosen.entries.size } ?: chosen.entries
+    } else {
+        chosen.entries
+    }
     return ParsedStructuredLyricsPayload(
-        lines = chosen.lines,
+        lines = lines.map { it.first },
         offsetMs = chosen.offsetMs,
-        displayLines = chosen.displayLines,
+        displayLines = finalizeDisplayLines(lines.map { it.second }),
         hasEnhancedSegments = chosen.hasEnhancedSegments,
         originalLanguage = chosen.originalLanguage,
     )
@@ -442,8 +456,7 @@ private data class ParsedNavidromeStructuredLyricsEntry(
     val originalLanguage: String?,
     val synced: Boolean,
     val offsetMs: Long,
-    val lines: List<LyricsLine>,
-    val displayLines: List<EnhancedLyricsDisplayLine>,
+    val entries: List<Pair<LyricsLine, ParsedDisplayLineDraft>>,
     val hasEnhancedSegments: Boolean,
 )
 
@@ -483,7 +496,15 @@ private fun parseNavidromeStructuredLyricsEntry(entry: JsonObject): ParsedNavidr
                     ?.let { eslrcLine ->
                         eslrcLine.copy(lineStartTimeMs = startTimeMs ?: eslrcLine.lineStartTimeMs)
                     }
-                    ?: ParsedDisplayLineDraft(text = rawText, lineStartTimeMs = startTimeMs)
+                    ?: ParsedDisplayLineDraft(
+                        text = rawText,
+                        lineStartTimeMs = startTimeMs,
+                        source = if (startTimeMs != null) {
+                            ParsedDisplayLineSource.SingleTimestamp
+                        } else {
+                            ParsedDisplayLineSource.Plain
+                        },
+                    )
             }
             ParsedNavidromeLineDraft(
                 index = index,
@@ -531,15 +552,13 @@ private fun parseNavidromeStructuredLyricsEntry(entry: JsonObject): ParsedNavidr
     val mergedEntries = mergeAdjacentTranslatedEslrcLines(resolvedDisplayLineDrafts.map { line ->
         LyricsLine(timestampMs = line.lineStartTimeMs, text = line.text) to line
     })
-    val displayLines = finalizeDisplayLines(mergedEntries.map { it.second })
     return ParsedNavidromeStructuredLyricsEntry(
         kind = kind,
         originalLanguage = entry.string("lang"),
         synced = synced,
         offsetMs = offsetMs,
-        lines = mergedEntries.map { it.first },
-        displayLines = displayLines,
-        hasEnhancedSegments = displayLines.any { it.segments.isNotEmpty() },
+        entries = mergedEntries,
+        hasEnhancedSegments = mergedEntries.any { it.second.segments.isNotEmpty() },
     )
 }
 
